@@ -948,13 +948,13 @@ static int TxReadGrf(TextureObject *texture, const unsigned char *buffer, unsign
 	//graphics format to texture format
 	int texFmt = 0;
 	switch (gfxFmt) {
-		case 0x02: texFmt = GX_TEXFMT_PLTT4; break;
-		case 0x04: texFmt = GX_TEXFMT_PLTT16; break;
+		case 0x02: texFmt = GX_TEXFMT_PLTT4;   break;
+		case 0x04: texFmt = GX_TEXFMT_PLTT16;  break;
 		case 0x08: texFmt = GX_TEXFMT_PLTT256; break;
-		case 0x10: texFmt = GX_TEXFMT_DIRECT; break;
-		case 0x80: texFmt = GX_TEXFMT_A3I5;  break;
-		case 0x81: texFmt = GX_TEXFMT_A5I3;  break;
-		case 0x82: texFmt = GX_TEXFMT_TEX4x4; break;
+		case 0x10: texFmt = GX_TEXFMT_DIRECT;  break;
+		case 0x80: texFmt = GX_TEXFMT_A5I3;    break;
+		case 0x81: texFmt = GX_TEXFMT_A3I5;    break;
+		case 0x82: texFmt = GX_TEXFMT_TEX4x4;  break;
 	}
 
 	unsigned int palSize, gfxSize, pidxSize;
@@ -1533,13 +1533,13 @@ static int TxWriteGRF(TextureObject *texture, BSTREAM *stream) {
 
 	int gfxAttr = 0, tileWidth = 0, tileHeight = 0, flags = 0;
 	switch (fmt) {
-		case GX_TEXFMT_PLTT4  : gfxAttr = 0x02; break;
-		case GX_TEXFMT_PLTT16 : gfxAttr = 0x04; break;
-		case GX_TEXFMT_PLTT256: gfxAttr = 0x08; break;
+		case GX_TEXFMT_PLTT4   : gfxAttr = 0x02; break;
+		case GX_TEXFMT_PLTT16  : gfxAttr = 0x04; break;
+		case GX_TEXFMT_PLTT256 : gfxAttr = 0x08; break;
 		case GX_TEXFMT_DIRECT  : gfxAttr = 0x10; break;
-		case GX_TEXFMT_A3I5    : gfxAttr = 0x80; break;
-		case GX_TEXFMT_A5I3    : gfxAttr = 0x81; break;
-		case GX_TEXFMT_TEX4x4     : gfxAttr = 0x82; break;
+		case GX_TEXFMT_A5I3    : gfxAttr = 0x80; break;
+		case GX_TEXFMT_A3I5    : gfxAttr = 0x81; break;
+		case GX_TEXFMT_TEX4x4  : gfxAttr = 0x82; break;
 	}
 
 	int nColors = 0;
