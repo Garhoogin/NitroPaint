@@ -164,6 +164,9 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="bggen.c" />
+    <ClCompile Include="object\format\bldt.c" />
+    <ClCompile Include="object\format\grf.c" />
+    <ClCompile Include="object\format\intsys.c" />
     <ClCompile Include="object\Cell\CellRender.c" />
     <ClCompile Include="compression\ASH.c" />
     <ClCompile Include="compression\CxPrivate.c" />
@@ -234,6 +237,9 @@
     <ClInclude Include="object\Cell\CellRender.h" />
     <ClInclude Include="compression\CxPrivate.h" />
     <ClInclude Include="compression\HuffCore.h" />
+    <ClInclude Include="object\format\bldt.h" />
+    <ClInclude Include="object\format\grf.h" />
+    <ClInclude Include="object\format\intsys.h" />
     <ClInclude Include="ui\PaletteSwap.h" />
     <ClInclude Include="ui\DumpGraphics.h" />
     <ClInclude Include="ext\isdif.h" />

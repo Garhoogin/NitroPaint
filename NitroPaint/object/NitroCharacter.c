@@ -3,6 +3,8 @@
 #include "NitroScreen.h"
 #include "color.h"
 #include "format/nns.h"
+#include "format/intsys.h"
+#include "format/bldt.h"
 #include "format/setosa.h"
 
 #include <stdio.h>
@@ -236,8 +238,15 @@ static int ChrIsValidNcg(const unsigned char *buffer, unsigned int size) {
 }
 
 static int ChriIsCommonScanFooter(const unsigned char *buffer, unsigned int size, int type) {
+	static const IscadBlockSpec requiredBlocks[] = {
+		{ "LINK", 0, UINT_MAX },
+		{ "CMNT", 0, UINT_MAX },
+		{ "MODE", 4, UINT_MAX },
+		{ "SIZE", 4, UINT_MAX },
+		{ "VER ", 8, UINT_MAX }
+	};
+
 	//scan for footer with these required blocks
-	const char *const requiredBlocks[] = { "LINK", "CMNT", "MODE", "SIZE", "VER ", "END " };
 	int offs = IscadScanFooter(buffer, size, requiredBlocks, sizeof(requiredBlocks) / sizeof(requiredBlocks[0]));
 	if (offs == -1) return -1;
 
@@ -248,8 +257,8 @@ static int ChriIsCommonScanFooter(const unsigned char *buffer, unsigned int size
 	unsigned int verSize;
 	const unsigned char *verBlock = IscadFindBlockBySignature(footer, footerSize, "VER ", &verSize);
 
-	if (type == NCGR_TYPE_AC && (verSize < 8 || memcmp(verBlock, "IS-ACG", 6))) return -1; // ASC must have version IS-ACGxx
-	if (type == NCGR_TYPE_IC && (verSize < 8 || memcmp(verBlock, "IS-ICG", 6))) return -1; // ISC must have version IS-ICGxx
+	if (type == NCGR_TYPE_AC && memcmp(verBlock, "IS-ACG", 6) != 0) return -1; // ASC must have version IS-ACGxx
+	if (type == NCGR_TYPE_IC && memcmp(verBlock, "IS-ICG", 6) != 0) return -1; // ISC must have version IS-ICGxx
 	return offs;
 }
 

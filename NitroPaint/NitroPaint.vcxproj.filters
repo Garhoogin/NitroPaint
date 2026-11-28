@@ -264,6 +264,15 @@
     <ClCompile Include="ui\PaletteSwap.c">
       <Filter>Source Files\ui</Filter>
     </ClCompile>
+    <ClCompile Include="object\format\intsys.c">
+      <Filter>Source Files\object\format</Filter>
+    </ClCompile>
+    <ClCompile Include="object\format\grf.c">
+      <Filter>Source Files\object\format</Filter>
+    </ClCompile>
+    <ClCompile Include="object\format\bldt.c">
+      <Filter>Source Files\object\format</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="resource.h">
@@ -439,6 +448,15 @@
     </ClInclude>
     <ClInclude Include="ui\PaletteSwap.h">
       <Filter>Header Files\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="object\format\intsys.h">
+      <Filter>Header Files\object\format</Filter>
+    </ClInclude>
+    <ClInclude Include="object\format\grf.h">
+      <Filter>Header Files\object\format</Filter>
+    </ClInclude>
+    <ClInclude Include="object\format\bldt.h">
+      <Filter>Header Files\object\format</Filter>
     </ClInclude>
   </ItemGroup>
   <ItemGroup>

@@ -2,6 +2,8 @@
 #include "NitroCharacter.h"
 #include "color.h"
 #include "format/nns.h"
+#include "format/intsys.h"
+#include "format/bldt.h"
 
 #include <stdio.h>
 #include <math.h>
@@ -224,8 +226,16 @@ static int ScrIsValidNsc(const unsigned char *buffer, unsigned int size) {
 }
 
 static int ScriIsCommonScanFooter(const unsigned char *buffer, unsigned int size, int type) {
+	static const IscadBlockSpec requiredBlocks[] = {
+		{ "CLRF", 0, UINT_MAX },
+		{ "LINK", 0, UINT_MAX },
+		{ "CMNT", 2, UINT_MAX },
+		{ "CLRC", 2, UINT_MAX },  // 2-byte clear character
+		{ "MODE", 2, UINT_MAX },
+		{ "VER ", 8, UINT_MAX }
+	};
+
 	//scan for a footer with the required blocks
-	const char *requiredBlocks[] = { "CLRF", "LINK", "CMNT", "CLRC", "MODE", "VER ", "END " };
 	int offs = IscadScanFooter(buffer, size, requiredBlocks, sizeof(requiredBlocks) / sizeof(requiredBlocks[0]));
 	if (offs == -1) return -1;
 
@@ -237,9 +247,9 @@ static int ScriIsCommonScanFooter(const unsigned char *buffer, unsigned int size
 	const unsigned char *verBlock = IscadFindBlockBySignature(footer, footerSize, "VER ", &verSize);
 	const unsigned char *sizeBlock = IscadFindBlockBySignature(footer, footerSize, "SIZE", &sizeSize);
 
-	if (type == NSCR_TYPE_AC && (verSize < 8 || memcmp(verBlock, "IS-ASC", 6))) return -1; // ASC must have version IS-ASCxx
-	if (type == NSCR_TYPE_IC && (verSize < 8 || memcmp(verBlock, "IS-ISC", 6))) return -1; // ISC must have version IS-ISCxx
-	if (type == NSCR_TYPE_IC && sizeBlock == NULL) return -1;                              // ISC must have a SIZE block
+	if (type == NSCR_TYPE_AC && memcmp(verBlock, "IS-ASC", 6) != 0) return -1; // ASC must have version IS-ASCxx
+	if (type == NSCR_TYPE_IC && memcmp(verBlock, "IS-ISC", 6) != 0) return -1; // ISC must have version IS-ISCxx
+	if (type == NSCR_TYPE_IC && sizeBlock == NULL) return -1;                  // ISC must have a SIZE block
 	return offs;
 }
 

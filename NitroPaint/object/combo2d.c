@@ -1,6 +1,9 @@
 #include "color.h"
 #include "combo2d.h"
 #include "format/nns.h"
+#include "format/intsys.h"
+#include "format/bldt.h"
+#include "format/grf.h"
 
 #include "NitroPalette.h"
 #include "NitroCharacter.h"

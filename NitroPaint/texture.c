@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include "texture.h"
 #include "object/format/nns.h"
+#include "object/format/grf.h"
 
 int ilog2(int x);
 
