@@ -8,6 +8,10 @@
 #include "object/NitroCharacter.h"
 #include "object/NitroScreen.h"
 #include "object/NitroCell.h"
+#include "texture.h"
+
+
+extern int ilog2(int x);
 
 
 #define ISD_POLLING_INTERVAL   200  // polling timer interval
@@ -575,6 +579,29 @@ Error:
 	return status;
 }
 
+static IsdStatus GxdDumpBitmapBG(TextureObject **pTex, const GxBgInfo *info, int sub) {
+	IsdStatus status = ISD_STATUS_OK;
+
+	unsigned int size = info->width * info->height * sizeof(uint16_t);
+	uint32_t vramAddr = sub ? 0x06200000 : 0x06000000;
+
+	TextureObject *tex = (TextureObject *) ObjAlloc(FILE_TYPE_TEXTURE, TEXTURE_TYPE_NNSTGA);
+	TEXELS *texel = &tex->texture.texels;
+
+	//sizes assumed to be powers of 2
+	texel->texImageParam = (GX_TEXFMT_DIRECT << GX_TEXIMAGE_PARAM_FMT_SHIFT)
+		| (ilog2(info->width  >> 3) << GX_TEXIMAGE_PARAM_W_SHIFT)
+		| (ilog2(info->height >> 3) << GX_TEXIMAGE_PARAM_H_SHIFT);
+	texel->height = info->height;
+	texel->texel = malloc(size);
+	IsdifReadMem(texel->texel, vramAddr + info->ofsChar, size);
+
+	*pTex = tex;
+
+Error:
+	return status;
+}
+
 
 
 typedef struct DumpGraphicsDialogData_ {
@@ -604,6 +631,7 @@ static void DumpGraphics(DumpGraphicsDialogData *data, int sub, int obj, int bgL
 	NCGR *ncgr = NULL;
 	NCER *ncer = NULL;
 	NSCR *nscr = NULL;
+	TextureObject *tex = NULL;
 
 	if (obj) {
 		//get the OAM
@@ -627,14 +655,20 @@ static void DumpGraphics(DumpGraphicsDialogData *data, int sub, int obj, int bgL
 		GxdGetBgInfo(regs, bgLayer, &bgInfo);
 
 		//get the palette
-		GxdDumpPalette(&nclr, sub, 0, bgInfo.extPlttSlot != -1, bgInfo.extPlttSlot);
-		if (nclr != NULL) nclr->nBits = bgInfo.depth;
+		if (bgInfo.depth == 4 || bgInfo.depth == 8) {
+			//color palette
+			GxdDumpPalette(&nclr, sub, 0, bgInfo.extPlttSlot != -1, bgInfo.extPlttSlot);
+			if (nclr != NULL) nclr->nBits = bgInfo.depth;
 
-		//get the character
-		GxdDumpCharacterBG(&ncgr, &bgInfo, sub);
+			//get the character
+			GxdDumpCharacterBG(&ncgr, &bgInfo, sub);
 
-		//get the BG screen
-		GxdDumpBgScreen(&nscr, &bgInfo, sub);
+			//get the BG screen
+			GxdDumpBgScreen(&nscr, &bgInfo, sub);
+		} else if (bgInfo.depth == 16) {
+			//workaround: dump BG as a texture object
+			GxdDumpBitmapBG(&tex, &bgInfo, sub);
+		}
 	}
 
 	//open
@@ -642,6 +676,7 @@ static void DumpGraphics(DumpGraphicsDialogData *data, int sub, int obj, int bgL
 	if (ncgr != NULL) NpOpenObject(data->hWndMain, &ncgr->header);
 	if (ncer != NULL) NpOpenObject(data->hWndMain, &ncer->header);
 	if (nscr != NULL) NpOpenObject(data->hWndMain, &nscr->header);
+	if (tex  != NULL) NpOpenObject(data->hWndMain, &tex ->header);
 }
 
 
