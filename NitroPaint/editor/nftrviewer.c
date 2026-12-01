@@ -2573,9 +2573,9 @@ static LRESULT CALLBACK NftrViewerExportWndProc(HWND hWnd, UINT msg, WPARAM wPar
 		case WM_CREATE:
 		{
 			//UI controls
-			data->hWndExportMarkers = CreateCheckbox(hWnd, L"Export Markers", 10, 10, 200, 22, TRUE);
-			data->hWndExportCodeMap = CreateCheckbox(hWnd, L"Use Code Map", 10, 37, 200, 22, TRUE);
-			data->hWndExportUnmapped = CreateCheckbox(hWnd, L"Export Unmapped", 10, 64, 200, 22, TRUE);
+			data->hWndExportMarkers = CreateCheckbox(hWnd, L"Export spacing markers", 10, 10, 300, 22, TRUE);
+			data->hWndExportCodeMap = CreateCheckbox(hWnd, L"Position cells using the code map", 10, 37, 300, 22, TRUE);
+			data->hWndExportUnmapped = CreateCheckbox(hWnd, L"Export unmapped glyphs as the default glyph", 10, 64, 300, 22, TRUE);
 			data->hWndExport = CreateButton(hWnd, L"Export", 110, 91, 100, 22, TRUE);
 			break;
 		}
@@ -2625,7 +2625,7 @@ static void NftrViewerExportDialog(HWND hWnd, NFTRVIEWERDATA *editor, LPCWSTR pa
 	data.data = editor;
 	data.path = path;
 
-	UiDlgCreateModal(hWnd, NftrViewerExportWndProc, L"Export Font", 220, 123, &data);
+	UiDlgCreateModal(hWnd, NftrViewerExportWndProc, L"Export Font", 320, 123, &data);
 }
 
 
