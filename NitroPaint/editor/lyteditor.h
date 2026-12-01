@@ -50,8 +50,6 @@ typedef struct BNLLEDITORDATA_ {
 	BNLL *bnll;
 	LYTEDITOR editor;
 
-	HWND hWndEditFonts;
-
 	NFTR *defFont;
 } BNLLEDITORDATA;
 

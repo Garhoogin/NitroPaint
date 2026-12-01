@@ -815,10 +815,7 @@ static void LytEditorOnRemoveElement(HWND hWnd, HWND hWndCtl, int notif, void *p
 
 // ----- UI commands (BNLL)
 
-static void LLytEditorOnClickedEditFonts(HWND hWnd, HWND hWndCtl, int notif, void *param) {
-	LYTEDITOR *ed = (LYTEDITOR *) param;
-	BNLLEDITORDATA *data = (BNLLEDITORDATA *) ed->data;
-
+static void LLytEditorOnClickedEditFonts(BNLLEDITORDATA *data) {
 	//create modal
 	HWND hWndMain = data->editorMgr->hWnd;
 	LLytEditorReferenceTargetDialog(hWndMain, &data->editor);
@@ -827,11 +824,6 @@ static void LLytEditorOnClickedEditFonts(HWND hWnd, HWND hWndCtl, int notif, voi
 
 
 static void LLytEditorOnCreate(BNLLEDITORDATA *data) {
-	data->hWndEditFonts = CreateButton(data->hWnd, L"Register Fonts", 0, 0, 0, 0, FALSE);
-
-	//register callbacks
-	UiCtlMgrAddCommand(&data->editor.mgr, data->hWndEditFonts, BN_CLICKED, LLytEditorOnClickedEditFonts);
-
 	//the default font
 	static const unsigned char fontData[] = {
 		0x4A, 0x4E, 0x46, 0x52, 0x01, 0x01, 0x02, 0x00, 0x87, 0x01, 0x00, 0x08, 0x00, 0x07, 0xFF, 0xFF,
@@ -855,13 +847,6 @@ static void LLytEditorFree(BNLLEDITORDATA *data) {
 	//free the default font
 	ObjFree(&data->defFont->header);
 	data->defFont = NULL;
-}
-
-static void LLytEditorOnSize(BNLLEDITORDATA *data, const RECT *rcClient) {
-	int paneWidth = 210;
-	int paneX = rcClient->right - paneWidth + 5;
-	int paneY = 5;
-	MoveWindow(data->hWndEditFonts, paneX + 70, paneY + 27, 130, 22, TRUE);
 }
 
 static void LytEditorOnInitialize(HWND hWnd, LYTEDITOR *ed, WPARAM wParam, LPARAM lParam) {
@@ -943,7 +928,7 @@ static void LytEditorOnSize(LYTEDITOR *data) {
 	//move editor-specific controls
 	switch (data->type) {
 		case FILE_TYPE_BNLL:
-			LLytEditorOnSize((BNLLEDITORDATA *) data->data, &rcClient);
+			//LLytEditorOnSize((BNLLEDITORDATA *) data->data, &rcClient);
 			break;
 		case FILE_TYPE_BNCL:
 			//CLytEditorOnSize((BNCLEDITORDATA *) data->data, &rcClient);
@@ -1226,6 +1211,9 @@ static void LLytEditorOnMenuCommand(BNLLEDITORDATA *data, int id) {
 		case ID_FONT_15:
 			msg->font = LLytEditorMenuIDToFont(id);
 			InvalidateRect(ed->hWndPreview, NULL, FALSE);
+			break;
+		case ID_FONT_REGISTERFONTS:
+			LLytEditorOnClickedEditFonts(ed->data);
 			break;
 		case ID_PALETTE_0:
 		case ID_PALETTE_1:
