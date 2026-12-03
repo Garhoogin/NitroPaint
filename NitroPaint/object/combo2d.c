@@ -1,3 +1,5 @@
+#include <string.h>
+
 #include "color.h"
 #include "combo2d.h"
 #include "format/nns.h"
@@ -13,15 +15,16 @@
 
 extern const wchar_t *gComboFormats[] = {
 	L"Invalid",
-	L"Time Ace",
 	L"Banner",
-	L"Data File",
+	L"NCE",
+	L"AOB",
+	L"BNCD",
 	L"5BG",
 	L"5BG OBJ",
 	L"MBB",
-	L"BNCD",
-	L"AOB",
+	L"Time Ace",
 	L"GRF",
+	L"Data File",
 	NULL
 };
 
@@ -465,6 +468,24 @@ Invalid:
 	return valid;
 }
 
+static int combo2dIsValidNce(const unsigned char *buffer, unsigned int size) {
+	if (!NnsG2dIsValid(buffer, size)) return 0;
+	if (memcmp(buffer, "NCOB", 4)) return 0;
+
+	//must have CELL, CNUM, GRP, ANIM, ACTL, MODE
+	unsigned int cellSize, cnumSize, grpSize, animSize, actlSize, modeSize;
+	unsigned char *cell = NnsG2dFindBlockBySignature(buffer, size, "CELL", NNS_SIG_BE, &cellSize);
+	unsigned char *cnum = NnsG2dFindBlockBySignature(buffer, size, "CNUM", NNS_SIG_BE, &cnumSize);
+	unsigned char *grp  = NnsG2dFindBlockBySignature(buffer, size, "GRP ", NNS_SIG_BE, &grpSize );
+	unsigned char *anim = NnsG2dFindBlockBySignature(buffer, size, "ANIM", NNS_SIG_BE, &animSize);
+	unsigned char *actl = NnsG2dFindBlockBySignature(buffer, size, "ACTL", NNS_SIG_BE, &actlSize);
+	unsigned char *mode = NnsG2dFindBlockBySignature(buffer, size, "MODE", NNS_SIG_BE, &modeSize);
+
+	if (cell == NULL || cnum == NULL || grp == NULL || anim == NULL || actl == NULL || mode == NULL) return 0;
+
+	return 1;
+}
+
 static int combo2dRead5bg(COMBO2D *combo, const unsigned char *buffer, unsigned int size);
 static int combo2dRead5bgObj(COMBO2D *combo, const unsigned char *buffer, unsigned int size);
 static int combo2dReadBncd(COMBO2D *combo, const unsigned char *buffer, unsigned int size);
@@ -473,6 +494,7 @@ static int combo2dReadAob(COMBO2D *combo, const unsigned char *buffer, unsigned 
 static int combo2dReadGrf(COMBO2D *combo, const unsigned char *buffer, unsigned int size);
 static int combo2dReadMbb(COMBO2D *combo, const unsigned char *buffer, unsigned int size);
 static int combo2dReadTimeAce(COMBO2D *combo, const unsigned char *buffer, unsigned int size);
+static int combo2dReadNce(COMBO2D *combo, const unsigned char *buffer, unsigned int size);
 
 static int combo2dWrite5bg(COMBO2D *combo, BSTREAM *stream);
 static int combo2dWriteBncd(COMBO2D *combo, BSTREAM *stream);
@@ -537,6 +559,12 @@ static const ObjIdEntry sFormats[] = {
 		NULL,
 		NULL,
 		(ObjWriter) combo2dWriteDataFile
+	}, {
+		FILE_TYPE_COMBO2D, COMBO2D_TYPE_NCE, "NCE",
+		0,
+		combo2dIsValidNce,
+		(ObjReader) combo2dReadNce,
+		NULL  // TODO
 	}
 };
 
@@ -1110,6 +1138,76 @@ static int combo2dReadAob(COMBO2D *combo, const unsigned char *buffer, unsigned 
 	}
 
 	return 0;
+}
+
+static int combo2dReadNce(COMBO2D *combo, const unsigned char *buffer, unsigned int size) {
+
+	unsigned int cellSize, cnumSize, grpSize, animSize, actlSize, modeSize;
+	const unsigned char *cell = NnsG2dFindBlockBySignature(buffer, size, "CELL", NNS_SIG_BE, &cellSize);
+	const unsigned char *cnum = NnsG2dFindBlockBySignature(buffer, size, "CNUM", NNS_SIG_BE, &cnumSize);
+	const unsigned char *grp  = NnsG2dFindBlockBySignature(buffer, size, "GRP ", NNS_SIG_BE, &grpSize );
+	const unsigned char *anim = NnsG2dFindBlockBySignature(buffer, size, "ANIM", NNS_SIG_BE, &animSize);
+	const unsigned char *actl = NnsG2dFindBlockBySignature(buffer, size, "ACTL", NNS_SIG_BE, &actlSize);
+	const unsigned char *mode = NnsG2dFindBlockBySignature(buffer, size, "MODE", NNS_SIG_BE, &modeSize);
+
+	//objects out: NCER, NANR
+	NCER *ncer = ObjAlloc(FILE_TYPE_CELL, 0);
+	NANR *nanr = ObjAlloc(FILE_TYPE_NANR, 0);
+
+	unsigned int nCell = *(const uint32_t *) (cell + 0x0);
+	const unsigned char *cellData = cell + 0x4;
+	const unsigned char *cnumData = cnum + 0x4;
+
+	ncer->nCells = nCell;
+	ncer->cells = (NCER_CELL *) calloc(nCell, sizeof(NCER_CELL));
+	for (unsigned int i = 0; i < nCell; i++) {
+		NCER_CELL *cell = &ncer->cells[i];
+		unsigned int nObj = *(const uint32_t *) cellData;
+
+		cellData += 4;
+		cnumData += 4;
+
+		cell->nAttribs = nObj;
+		cell->attr = (uint16_t *) calloc(nObj, 3 * sizeof(uint16_t));
+		cell->exCharNames = (uint32_t *) calloc(nObj, sizeof(uint32_t));
+
+		for (unsigned int j = 0; j < nObj; j++) {
+			uint32_t exCharName = *(const uint32_t *) (cnumData);
+			int x = *(const int16_t *) (cellData + 0x00);
+			int y = *(const int16_t *) (cellData + 0x02);
+			unsigned int affine = (*(const uint8_t  *) (cellData + 0x04)) & 0x01;
+			unsigned int aparam = (*(const uint8_t  *) (cellData + 0x05)) & 0x1F;
+			unsigned int hflip  = (*(const uint8_t  *) (cellData + 0x06)) & 0x01;
+			unsigned int vflip  = (*(const uint8_t  *) (cellData + 0x07)) & 0x01;
+			unsigned int dbsize = (*(const uint8_t  *) (cellData + 0x08)) & 0x01;
+			unsigned int mode   = (*(const uint8_t  *) (cellData + 0x09)) & 0x03;
+			unsigned int mosaic = (*(const uint8_t  *) (cellData + 0x0A)) & 0x01;
+			unsigned int depth  = (*(const uint8_t  *) (cellData + 0x0B)) & 0x01;
+			unsigned int shape  = (*(const uint8_t  *) (cellData + 0x0C)) & 0x03;
+			unsigned int size   = (*(const uint8_t  *) (cellData + 0x0D)) & 0x03;
+			unsigned int prio   = (*(const uint8_t  *) (cellData + 0x0E)) & 0x03;
+			unsigned int pltt   = (*(const uint8_t  *) (cellData + 0x0F)) & 0x0F;
+			unsigned int chname = (*(const uint16_t *) (cellData + 0x10));
+
+			chname = exCharName;
+
+			uint16_t *p = &cell->attr[j * 3];
+			p[0] = (y & 0x00FF) | (affine << 8) | (dbsize << 9) | (mode << 10) | (mosaic << 12) | (depth << 13) | (shape << 14);
+			p[1] = (x & 0x01FF) | (hflip << 12) | (vflip << 13) | (aparam << 9) | (size << 14);
+			p[2] = (chname & 0x03FF) | (prio << 10) | (pltt << 12);
+			cell->exCharNames[j] = chname;
+
+			cellData += 0x14;
+			cnumData += 0x04;
+		}
+	}
+
+	nanr->nSequences = 0;
+
+	combo2dLink(combo, &ncer->header);
+	combo2dLink(combo, &nanr->header);
+
+	return OBJ_STATUS_SUCCESS;
 }
 
 static int combo2dReadGrf(COMBO2D *combo, const unsigned char *buffer, unsigned int size) {
