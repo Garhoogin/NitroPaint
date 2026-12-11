@@ -713,93 +713,68 @@ static double Txi4x4ComputePaletteError(
 }
 
 // -----------------------------------------------------------------------------------------------
-// Name: Txi4x4TestAddEndpoints
+// Name: Txi4x4StepDescendEndpoints
 // 
-// This routine tries to add a delta to a color channel for each color endpoint. If a step would
-// cause a decrease in quantization error, then the change is retained.
+// This routine steps the palette endpoints in each direction. The step minimizing quantization
+// error is retained. If no step improves then endpoints are not moved.
 //
 // Parameters:
 //   reduction     The color reduction context.
 //   mode          The palette mode. Must be an interpolation mode.
-//   pts           The color endpoints.
-//   amt           The amount to step the color channel by.
-//   cshift        The shift amount for the color channel being stepped.
-//   error         The current error at the current endpoint endpoint values.
-//
-// Returns:
-//   The final error after the endpoint step.
-// -----------------------------------------------------------------------------------------------
-static double Txi4x4TestAddEndpoints(
-	RxReduction *reduction,
-	uint16_t     mode,
-	COLOR       *pts,
-	int          amt,
-	int          cshift,
-	double       error
-) {
-	TX_ASSUME(mode & GX_TEX4x4_PIDX_PTY_INTERPOLATE);
-
-	//try adding to color 1
-	int channel = (pts[0] >> cshift) & 0x1F;
-	if ((amt < 0 && channel >= -amt) || (amt > 0 && channel <= 31 - amt)) { // check for over/underflows
-		pts[0] -= (amt << cshift);
-		double err2 = Txi4x4ComputePaletteError(reduction, pts, mode, error);
-		if (err2 < error) {
-			error = err2;
-		} else {
-			pts[0] += (amt << cshift);
-		}
-	}
-
-	//now try adding to color 2
-	channel = (pts[1] >> cshift) & 0x1F;
-	if ((amt < 0 && channel >= -amt) || (amt > 0 && channel <= 31 - amt)) { // check for over/underflows
-		pts[1] -= (amt << cshift);
-		double err2 = Txi4x4ComputePaletteError(reduction, pts, mode, error);
-		if (err2 < error) {
-			error = err2;
-		} else {
-			pts[1] += (amt << cshift);
-		}
-	}
-
-	//whatever error we settled on...
-	return error;
-}
-
-// -----------------------------------------------------------------------------------------------
-// Name: Txi4x4TestStepEndpoints
-// 
-// This routine steps the palette endpoints in the direction of a single color channel. If the
-// quantization error improves, the step result is retained.
-//
-// Parameters:
-//   reduction     The color reduction context.
-//   mode          The palette mode. Must be an interpolation mode.
-//   pts           The color endpoints.
-//   channel       The color channel to step.
+//   c             The color endpoints.
 //   error         The current error at the current endpoint values.
 //
 // Returns:
 //   The final error after the endpoint step.
 // -----------------------------------------------------------------------------------------------
-static double Txi4x4TestStepEndpoints(
+static double Txi4x4StepDescendEndpoints(
 	RxReduction *reduction,
 	uint16_t     mode,
-	COLOR       *pts,
-	int          channel,
+	COLOR       *c,
 	double       error
 ) {
-	TX_ASSUME(channel == COLOR_CHANNEL_R || channel == COLOR_CHANNEL_G || channel == COLOR_CHANNEL_B);
 	TX_ASSUME(mode & GX_TEX4x4_PIDX_PTY_INTERPOLATE);
 
-	//test adding 1 to the channel, then test subtracting if adding did not decrease error.
-	double newErr = Txi4x4TestAddEndpoints(reduction, mode, pts, 1, 5 * channel, error); // add
-	if (newErr < error) {
-		error = newErr;
-	} else {
-		error = Txi4x4TestAddEndpoints(reduction, mode, pts, -1, 5 * channel, error);   // subtract
+	//5-bit coordinates x 6
+	uint32_t initCoord = c[0] | (c[1] << 15);
+	uint32_t bestCoord = initCoord;  // current
+
+	//try step in each direction (12 directions +/-)
+	COLOR pts[2];
+	for (unsigned int i = 0; i < 6; i++) {
+		unsigned int shift = i * 5;
+		unsigned int ch = (initCoord >> shift) & 0x1F;
+
+		//check subract
+		if (ch > 0) {
+			uint32_t coord = initCoord - (1 << shift);
+			pts[0] = (COLOR) ((coord >>  0) & 0x7FFF);
+			pts[1] = (COLOR) ((coord >> 15) & 0x7FFF);
+			
+			double testError = Txi4x4ComputePaletteError(reduction, pts, mode, error);
+			if (testError < error) {
+				error = testError;
+				bestCoord = coord;
+			}
+		}
+
+		//check add
+		if (ch < 31) {
+			uint32_t coord = initCoord + (1 << shift);
+			pts[0] = (COLOR) ((coord >>  0) & 0x7FFF);
+			pts[1] = (COLOR) ((coord >> 15) & 0x7FFF);
+
+			double testError = Txi4x4ComputePaletteError(reduction, pts, mode, error);
+			if (testError < error) {
+				error = testError;
+				bestCoord = coord;
+			}
+		}
 	}
+
+	//unpack coordinate
+	c[0] = (COLOR) ((bestCoord >>  0) & 0x7FFF);
+	c[1] = (COLOR) ((bestCoord >> 15) & 0x7FFF);
 	return error;
 }
 
@@ -829,10 +804,8 @@ static void Txi4x4ComputeEndpointsFromHistogram(
 	COLOR32 colors[2];
 	unsigned int nHistEntry = reduction->histogram->nEntries, nColors = 0;
 	for (unsigned int i = 0; i < nHistEntry; i++) {
-		COLOR32 col = RxConvertYiqToRgb(&reduction->histogramFlat[i]->color[0]);
-
 		//round to 15-bit color for counting
-		col = ColorRoundToDS15(col) | 0xFF000000;
+		COLOR32 col = RxMaskColorYiqToRgb(reduction, &reduction->histogramFlat[i]->color[0]);
 
 		//count up to 2 unique colors in this block.
 		if (nColors == 0) {
@@ -880,19 +853,19 @@ static void Txi4x4ComputeEndpointsFromHistogram(
 
 	//use the two extreme points from PCA and round to the nearest DS color.
 	COLOR c[2];
-	c[0] = ColorConvertToDS(RxConvertYiqToRgb(firstEntry));
-	c[1] = ColorConvertToDS(RxConvertYiqToRgb(lastEntry));
+	c[0] = ColorConvertToDS(RxMaskColorYiqToRgb(reduction, firstEntry));
+	c[1] = ColorConvertToDS(RxMaskColorYiqToRgb(reduction, lastEntry));
 
 	//try out varying the RGB values. Start G, then R, then B. Do this a few times.
 	double error = Txi4x4ComputePaletteError(reduction, c, mode, 1e32);
-	for (int i = 0; i < TXC_ENDPOINT_STEPS; i++) {
+	for (int i = 0; i < TXC_ENDPOINT_STEPS*3+2; i++) {
 		COLOR old1 = c[0], old2 = c[1];
-		error = Txi4x4TestStepEndpoints(reduction, mode, c, COLOR_CHANNEL_G, error);
-		error = Txi4x4TestStepEndpoints(reduction, mode, c, COLOR_CHANNEL_R, error);
-		error = Txi4x4TestStepEndpoints(reduction, mode, c, COLOR_CHANNEL_B, error);
 
-		//early breakout check: are we doing anything?
-		if (old1 == c[0] && old2 == c[1]) break;
+		//step points
+		double newError = Txi4x4StepDescendEndpoints(reduction, mode, c, error);
+		if (newError == error) break;  // are we doing anything?
+
+		error = newError;
 	}
 
 	//final sanity check of the color order to ensure the lighter color is second

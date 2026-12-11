@@ -404,8 +404,6 @@ static COLOR32 RxiMaskColorToDS15Yiq(RxReduction *reduction, const RxYiqColor *c
 	return ColorConvertFromDS((COLOR) n) | 0xFF000000;
 }
 
-
-
 static COLOR32 RxiMaskColorDummy(RxReduction *reduction, COLOR32 c) {
 	//no-mask dummy: pass colors
 	(void) reduction;
@@ -417,8 +415,6 @@ static COLOR32 RxiMaskColorDummyYiq(RxReduction *reduction, const RxYiqColor *co
 	return RxiMaskColorDummy(reduction, RxConvertYiqToRgb(col));
 }
 
-
-
 static inline COLOR32 RxiMaskYiqToRgb(RxReduction *reduction, const RxYiqColor *yiq) {
 	//return reduction->maskColors(reduction, RxConvertYiqToRgb(yiq));
 	return reduction->maskColorsYiq(reduction, yiq);
@@ -428,6 +424,20 @@ static inline void RxiMaskYiq(RxReduction *reduction, const RxYiqColor *yiq, RxY
 	COLOR32 rgb = RxiMaskYiqToRgb(reduction, yiq);
 	RxConvertRgbToYiq(rgb, out);
 }
+
+
+
+COLOR32 RX_API RxMaskColorYiqToRgb(RxReduction *reduction, const RxYiqColor *yiq) {
+	return RxiMaskYiqToRgb(reduction, yiq);
+}
+
+COLOR32 RX_API RxMaskColorToRgb(RxReduction *reduction, COLOR32 c) {
+	RxYiqColor yiq;
+	RxConvertRgbToYiq(c, &yiq);
+	return RxiMaskYiqToRgb(reduction, &yiq);
+}
+
+
 
 static inline RxBool RxiColorEqual(const RxYiqColor *a, const RxYiqColor *b) {
 #ifndef RX_SIMD

@@ -447,6 +447,32 @@ COLOR32 RX_API RxConvertYiqToRgb(
 );
 
 // -----------------------------------------------------------------------------------------------
+// Name: RxMaskColorYiqToRgb
+//
+// Get the nearest masked color to the given YIQ color.
+//
+// Parameters:
+//   balance       The masked color, as RGB.
+// -----------------------------------------------------------------------------------------------
+COLOR32 RX_API RxMaskColorYiqToRgb(
+	RxReduction      *reduction,
+	const RxYiqColor *yiq
+);
+
+// -----------------------------------------------------------------------------------------------
+// Name: RxMaskColorToRgb
+//
+// Get the nearest masked color to the given RGB color.
+//
+// Parameters:
+//   balance       The masked color, as RGB.
+// -----------------------------------------------------------------------------------------------
+COLOR32 RX_API RxMaskColorToRgb(
+	RxReduction *reduction,
+	COLOR32      c
+);
+
+// -----------------------------------------------------------------------------------------------
 // Name: RxGetDefaultBalance
 //
 // Get the default balance parameters. Using the default parameters may be equivalently be done
