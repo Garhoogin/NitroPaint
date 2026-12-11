@@ -164,6 +164,7 @@
   </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="bggen.c" />
+    <ClCompile Include="image\tga.c" />
     <ClCompile Include="object\format\bldt.c" />
     <ClCompile Include="object\format\grf.c" />
     <ClCompile Include="object\format\intsys.c" />
@@ -179,6 +180,7 @@
     <ClCompile Include="compression\PuCrunch.c" />
     <ClCompile Include="compression\RLE.c" />
     <ClCompile Include="compression\VLX.c" />
+    <ClCompile Include="image\pic.c" />
     <ClCompile Include="ui\PaletteSwap.c" />
     <ClCompile Include="ui\DumpGraphics.c" />
     <ClCompile Include="ext\isdif.c" />

@@ -273,6 +273,12 @@
     <ClCompile Include="object\format\bldt.c">
       <Filter>Source Files\object\format</Filter>
     </ClCompile>
+    <ClCompile Include="image\pic.c">
+      <Filter>Source Files\image</Filter>
+    </ClCompile>
+    <ClCompile Include="image\tga.c">
+      <Filter>Source Files</Filter>
+    </ClCompile>
   </ItemGroup>
   <ItemGroup>
     <ClInclude Include="resource.h">
