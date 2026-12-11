@@ -514,7 +514,7 @@ typedef struct TxiConversionWork_ {
 #define TXC_BLOCK_INTERP_THRESHOLD     53.0
 
 // Defines the number of iterations used when optimizing interpolation block endpoints.
-#define TXC_ENDPOINT_STEPS               10
+#define TXC_ENDPOINT_STEPS               32
 
 // Defines the number of refinement iterations done during 4x4 compression. More iterations have
 // diminishing returns.
@@ -858,7 +858,7 @@ static void Txi4x4ComputeEndpointsFromHistogram(
 
 	//try out varying the RGB values. Start G, then R, then B. Do this a few times.
 	double error = Txi4x4ComputePaletteError(reduction, c, mode, 1e32);
-	for (int i = 0; i < TXC_ENDPOINT_STEPS*3+2; i++) {
+	for (int i = 0; i < TXC_ENDPOINT_STEPS; i++) {
 		COLOR old1 = c[0], old2 = c[1];
 
 		//step points
