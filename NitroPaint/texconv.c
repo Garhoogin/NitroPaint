@@ -513,8 +513,9 @@ typedef struct TxiConversionWork_ {
 // color, and dividing by the sum of squared channel weights.
 #define TXC_BLOCK_INTERP_THRESHOLD     53.0
 
-// Defines the number of iterations used when optimizing interpolation block endpoints.
-#define TXC_ENDPOINT_STEPS               32
+// Defines the number of iterations used when optimizing interpolation block endpoints. This number
+// chosen as the number of steps required to move halfway across the color cube.
+#define TXC_ENDPOINT_STEPS               48
 
 // Defines the number of refinement iterations done during 4x4 compression. More iterations have
 // diminishing returns.
