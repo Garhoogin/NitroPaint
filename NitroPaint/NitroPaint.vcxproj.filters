@@ -277,7 +277,7 @@
       <Filter>Source Files\image</Filter>
     </ClCompile>
     <ClCompile Include="image\tga.c">
-      <Filter>Source Files</Filter>
+      <Filter>Source Files\image</Filter>
     </ClCompile>
   </ItemGroup>
   <ItemGroup>
