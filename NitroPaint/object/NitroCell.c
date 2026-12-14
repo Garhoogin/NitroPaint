@@ -6,6 +6,9 @@
 
 #include <string.h>
 
+static void CellUnpackPackedCharacterName(NCER_CELL *cell);
+static uint16_t *CellPackCharacterName(NCER_CELL *cell);
+
 static int CellIsValidHudson(const unsigned char *buffer, unsigned int size);
 static int CellIsValidGhostTrick(const unsigned char *buffer, unsigned int size);
 static int CellIsValidSetosa(const unsigned char *buffer, unsigned int size);
@@ -188,6 +191,7 @@ int CellReadHudson(NCER *ncer, const unsigned char *buffer, unsigned int size) {
 		uint16_t *attrs = (uint16_t *) (buffer + ofs + 2);
 		for (int j = 0; j < nOAM; j++) {
 			memcpy(thisCell->attr + j * 3, attrs + j * 5, 6);
+
 			GxOamAttrInfo info;
 			CellDecodeOamAttributes(&info, thisCell, j);
 
@@ -198,6 +202,7 @@ int CellReadHudson(NCER *ncer, const unsigned char *buffer, unsigned int size) {
 			if (y < minY) minY = y;
 			if (y + info.height > maxY) maxY = y + info.height;
 		}
+		CellUnpackPackedCharacterName(thisCell);
 
 		thisCell->maxX = maxX;
 		thisCell->minX = minX;
@@ -259,6 +264,8 @@ int CellReadNcer(NCER *ncer, const unsigned char *buffer, unsigned int size) {
 			memcpy(cell->attr, oamData + pOamAttrs, cell->nAttribs * 3 * sizeof(uint16_t));
 			cell->cellAttr = cellAttr;
 
+			CellUnpackPackedCharacterName(cell);
+
 			if (perCellDataSize >= 16) {
 				//if the bounding box info exits
 				cell->maxX = *(const int16_t *) (cellData + 0x8);
@@ -285,9 +292,8 @@ int CellReadNcer(NCER *ncer, const unsigned char *buffer, unsigned int size) {
 				uint32_t srcAddr = *(const uint32_t *) (cebk + transferDataOffset + i * 8 + 0x00);
 				unsigned int charNameBase = srcAddr / NCGR_BYTE_BOUNDARY(ncer->mappingMode);
 
-				cell->exCharNames = (uint32_t *) calloc(cell->nAttribs, sizeof(uint32_t));
 				for (int j = 0; j < cell->nAttribs; j++) {
-					cell->exCharNames[j] = (cell->attr[j * 3 + 2] & 0x03FF) + charNameBase;
+					cell->exCharNames[j] += charNameBase;
 				}
 			}
 		}
@@ -339,7 +345,10 @@ int CellReadGhostTrick(NCER *ncer, const unsigned char *buffer, unsigned int siz
 		int nObj = *(uint16_t *) cell;
 		CellInitBankCell(ncer, &cells[i], nObj);
 
-		memcpy(cells[i].attr, cell + 2, nObj * 3 * 2);
+		const uint16_t *attrs = (const uint16_t *) (cell + 2);
+		memcpy(cells[i].attr, attrs, nObj * 3 * 2);
+
+		CellUnpackPackedCharacterName(&cells[i]);
 	}
 
 	ncer->nCells = nCells;
@@ -386,11 +395,12 @@ static int CellReadSetosa(NCER *ncer, const unsigned char *buffer, unsigned int 
 		cell->attr = (uint16_t *) calloc(cell->nAttribs, 3 * sizeof(uint16_t));
 		memcpy(cell->attr, celldat + 0xC, cell->nAttribs * 3 * sizeof(uint16_t));
 
+		CellUnpackPackedCharacterName(cell);
+
 		if (ncer->isEx2d) {
 			const uint16_t *exAttr = (const uint16_t *) (celldat + 0xC + 6 * cell->nAttribs);
-			cell->exCharNames = (uint32_t *) calloc(cell->nAttribs, sizeof(uint32_t));
 			for (int j = 0; j < cell->nAttribs; j++) {
-				cell->exCharNames[j] = (cell->attr[j * 3 + 2] & 0x03FF) | (exAttr[j] << 10);
+				cell->exCharNames[j] |= (exAttr[j] << 10);
 			}
 		}
 	}
@@ -441,7 +451,8 @@ static int CellReadBomberman(NCER *ncer, const unsigned char *buffer, unsigned i
 
 			cell->attr[j * 3 + 0] = (y & 0x00FF) | (shape << 14);
 			cell->attr[j * 3 + 1] = (x & 0x01FF) | (size << 14);
-			cell->attr[j * 3 + 2] = (charName & 0x03FF);
+			cell->attr[j * 3 + 2] = 0;
+			cell->exCharNames[j] = charName;
 		}
 	}
 
@@ -454,14 +465,35 @@ void CellInitBankCell(NCER *ncer, NCER_CELL *cell, int nObj) {
 
 	cell->nAttribs = nObj;
 	cell->attr = (uint16_t *) calloc(nObj, 3 * sizeof(uint16_t));
+	cell->exCharNames = (uint32_t *) calloc(nObj, sizeof(uint32_t));
+}
+
+static void CellUnpackPackedCharacterName(NCER_CELL *cell) {
+	for (int i = 0; i < cell->nAttribs; i++) {
+		//fill char name
+		cell->exCharNames[i] = cell->attr[i * 3 + 2] & 0x03FF;
+		cell->attr[i * 3 + 2] &= ~0x03FF;
+	}
+}
+
+static uint16_t *CellPackCharacterName(NCER_CELL *cell) {
+	uint16_t *attr = (uint16_t *) calloc(3 * cell->nAttribs, sizeof(uint16_t));
+	if (attr == NULL) return NULL;
+
+	memcpy(attr, cell->attr, cell->nAttribs * 3 * sizeof(uint16_t));
+	for (int i = 0; i < cell->nAttribs; i++) {
+		attr[i * 3 + 2] = (attr[i * 3 + 2] & ~0x03FF) | cell->exCharNames[i];
+	}
+
+	return attr;
 }
 
 void CellGetObjDimensions(int shape, int size, int *width, int *height) {
 	//on hardware, shape=3 gives an 8x8 OBJ
-	int widths [4][4] = { { 8, 16, 32, 64 }, { 16, 32, 32, 64 }, {  8,  8, 16, 32 }, { 8, 8, 8, 8 } };
-	int heights[4][4] = { { 8, 16, 32, 64 }, {  8,  8, 16, 32 }, { 16, 32, 32, 64 }, { 8, 8, 8, 8 } };
+	static const unsigned char widths [4][4] = { { 8, 16, 32, 64 }, { 16, 32, 32, 64 }, {  8,  8, 16, 32 }, { 8, 8, 8, 8 } };
+	static const unsigned char heights[4][4] = { { 8, 16, 32, 64 }, {  8,  8, 16, 32 }, { 16, 32, 32, 64 }, { 8, 8, 8, 8 } };
 
-	*width = widths[shape][size];
+	*width  = widths [shape][size];
 	*height = heights[shape][size];
 }
 
@@ -483,7 +515,7 @@ int CellDecodeOamAttributes(GxOamAttrInfo *info, NCER_CELL *cell, int oam) {
 	info->size = size;
 	info->shape = shape;
 
-	info->characterName = cell->exCharNames != NULL ? cell->exCharNames[oam] : attr2 & 0x3FF;
+	info->characterName = cell->exCharNames[oam];
 	info->priority = (attr2 >> 10) & 0x3;
 	info->palette = (attr2 >> 12) & 0xF;
 	info->mode = (attr0 >> 10) & 3;
@@ -545,14 +577,13 @@ void CellMoveCellIndex(NCER *ncer, int iSrc, int iDst) {
 
 int CellFree(ObjHeader *header) {
 	NCER *ncer = (NCER *) header;
-	if (ncer->uext) free(ncer->uext);
-	if (ncer->labl) free(ncer->labl);
 	for (int i = 0; i < ncer->nCells; i++) {
 		free(ncer->cells[i].attr);
-		if (ncer->cells[i].exCharNames) free(ncer->cells[i].exCharNames);
+		free(ncer->cells[i].exCharNames);
 	}
-	if (ncer->cells) free(ncer->cells);
-	
+	free(ncer->cells);
+	free(ncer->uext);
+	free(ncer->labl);
 	
 	return 0;
 }
@@ -777,13 +808,15 @@ static int CellWriteHudson(NCER *ncer, BSTREAM *stream) {
 			uint16_t pos[2];
 			pos[0] = info.x;
 			pos[1] = info.y;
-			if (pos[0] & 0x100) {
-				pos[0] |= 0xFE00;
-			}
-			if (pos[1] & 0x80) {
-				pos[1] |= 0xFF00;
-			}
-			bstreamWrite(stream, cell->attr + j * 3, 6);
+			if (pos[0] & 0x100) pos[0] |= 0xFE00;
+			if (pos[1] & 0x080) pos[1] |= 0xFF00;
+
+			uint16_t attr[3];
+			attr[0] = cell->attr[j * 3 + 0];
+			attr[1] = cell->attr[j * 3 + 1];
+			attr[2] = (cell->attr[j * 3 + 2] & ~0x03FF) | cell->exCharNames[j];
+
+			bstreamWrite(stream, attr, sizeof(attr));
 			bstreamWrite(stream, pos, 4);
 		}
 	}
@@ -875,8 +908,7 @@ static int CellWriteBomberman(NCER *ncer, BSTREAM *stream) {
 
 
 unsigned int CellGetCharacterName(NCER_CELL *cell, int i) {
-	if (cell->exCharNames != NULL) return cell->exCharNames[i];
-	else                           return cell->attr[i * 3 + 2] & 0x03FF;
+	return cell->exCharNames[i];
 }
 
 

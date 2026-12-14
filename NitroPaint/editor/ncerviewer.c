@@ -839,14 +839,13 @@ static uint16_t *CellViewerGetSelectedOamAttributes(NCERVIEWERDATA *data, int *p
 
 	if (pExAttr != NULL) {
 		*pExAttr = NULL;
-		if (cell->exCharNames != NULL) {
-			uint32_t *exAttr = (uint32_t *) calloc(data->nSelectedOBJ, sizeof(uint32_t));
-			for (int i = 0; i < data->nSelectedOBJ; i++) {
-				int ii = data->selectedOBJ[i];
-				exAttr[i] = cell->exCharNames[ii];
-			}
-			*pExAttr = exAttr;
+
+		uint32_t *exAttr = (uint32_t *) calloc(data->nSelectedOBJ, sizeof(uint32_t));
+		for (int i = 0; i < data->nSelectedOBJ; i++) {
+			int ii = data->selectedOBJ[i];
+			exAttr[i] = cell->exCharNames[ii];
 		}
+		*pExAttr = exAttr;
 	}
 
 	*pnOBJ = data->nSelectedOBJ;
@@ -912,8 +911,7 @@ static void CellViewerCopy(NCERVIEWERDATA *data) {
 		int ii = sel[i];
 		memcpy(cpy->attr + i * 4, cell->attr + ii * 3, 6);
 
-		uint32_t charName = cell->attr[ii * 3 + 2] & 0x03FF;
-		if (cell->exCharNames != NULL) charName = cell->exCharNames[ii];
+		uint32_t charName = cell->exCharNames[ii];
 		cpy->attr[i * 4 + 2] = (cpy->attr[i * 4 + 2] & 0xFC00) | (charName & 0x03FF);
 		cpy->attr[i * 4 + 3] = charName >> 10;
 	}
@@ -994,11 +992,9 @@ static void CellViewerPaste(NCERVIEWERDATA *data) {
 			CellInsertOBJ(data->ncer, cell, 0, nObj);
 
 			for (int i = 0; i < nObj; i++) memcpy(cell->attr + i * 3, attr->attr + 4 * (offsObj + i), 6);
-			if (cell->exCharNames != NULL) {
-				for (int i = 0; i < nObj; i++) {
-					uint16_t *objAttr = &attr->attr[4 * (offsObj + i)];
-					cell->exCharNames[i] = (objAttr[2] & 0x03FF) | (objAttr[3] << 10);
-				}
+			for (int i = 0; i < nObj; i++) {
+				uint16_t *objAttr = &attr->attr[4 * (offsObj + i)];
+				cell->exCharNames[i] = (objAttr[2] & 0x03FF) | (objAttr[3] << 10);
 			}
 
 
@@ -1799,26 +1795,6 @@ static void CellViewerSetUseVramTransfer(NCERVIEWERDATA *data, int use) {
 
 	ncer->useVramTransferCharacters = use;
 
-	//if disabling VRAM transfer, free them. If enabling, ensure allocated
-	//and fill in the character names.
-	for (int i = 0; i < ncer->nCells; i++) {
-		NCER_CELL *cell = &ncer->cells[i];
-
-		if (!use) {
-			//free extended character names if not in extended 2D mode
-			if (!ncer->isEx2d) {
-				free(cell->exCharNames);
-				cell->exCharNames = NULL;
-			}
-		} else {
-			//ensure extended character names exist
-			if (cell->exCharNames == NULL) {
-				cell->exCharNames = (uint32_t *) calloc(cell->nAttribs, sizeof(uint32_t));
-				for (int j = 0; j < cell->nAttribs; j++) cell->exCharNames[j] = CellGetCharacterName(cell, j);
-			}
-		}
-	}
-
 	CellViewerGraphicsUpdated(data->hWnd);
 }
 
@@ -2090,14 +2066,11 @@ static void CellViewerSetSelectionCharacterIndex(NCERVIEWERDATA *data, int chno)
 
 	NCER_CELL *cell = CellViewerGetCurrentCell(data);
 	for (int i = 0; i < data->nSelectedOBJ; i++) {
-		uint16_t *pAttr2 = &cell->attr[3 * data->selectedOBJ[i] + 2];
-
 		GxOamAttrInfo info;
 		CellDecodeOamAttributes(&info, cell, data->selectedOBJ[i]);
 
-		int oamCharName = (chno << (info.characterBits == 8)) >> mappingShift;
-		*pAttr2 = (*pAttr2 & 0xFC00) | (oamCharName & 0x03FF);
-		if (cell->exCharNames != NULL) cell->exCharNames[data->selectedOBJ[i]] = oamCharName;
+		unsigned int oamCharName = (chno << (info.characterBits == 8)) >> mappingShift;
+		cell->exCharNames[data->selectedOBJ[i]] = oamCharName;
 	}
 }
 
@@ -2114,7 +2087,7 @@ static void CellViewerSendSelectionToFront(NCERVIEWERDATA *data) {
 	//send to front: copy OBJ to front of list
 	CellInsertOBJ(data->ncer, cell, 0, nSel);
 	memcpy(cell->attr, sel, nSel * 6);
-	if (cell->exCharNames != NULL) memcpy(cell->exCharNames, exSel, nSel * sizeof(uint32_t));
+	memcpy(cell->exCharNames, exSel, nSel * sizeof(uint32_t));
 
 	//re-select moved OBJ
 	int *selidxs = (int *) calloc(nSel, sizeof(int));
@@ -2140,7 +2113,7 @@ static void CellViewerSendSelectionToBack(NCERVIEWERDATA *data) {
 	//send to front: copy OBJ to end of list
 	CellInsertOBJ(data->ncer, cell, cell->nAttribs, nSel);
 	memcpy(cell->attr + 3 * (cell->nAttribs - nSel), sel, nSel * 6);
-	if (cell->exCharNames != NULL) memcpy(cell->exCharNames + cell->nAttribs - nSel, exSel, nSel * sizeof(uint32_t));
+	memcpy(cell->exCharNames + cell->nAttribs - nSel, exSel, nSel * sizeof(uint32_t));
 
 	//re-select moved OBJ
 	int *selidxs = (int *) calloc(nSel, sizeof(int));
@@ -2180,10 +2153,8 @@ static void CellViewerAppendDummyObj(NCERVIEWERDATA *data) {
 	pAttr[1] = 0x0000;
 	pAttr[2] = 0x0000;
 
-	if (cell->exCharNames != NULL) {
-		cell->exCharNames = (uint32_t *) realloc(cell->exCharNames, cell->nAttribs * sizeof(uint32_t));
-		cell->exCharNames[cell->nAttribs - 1] = 0;
-	}
+	cell->exCharNames = (uint32_t *) realloc(cell->exCharNames, cell->nAttribs * sizeof(uint32_t));
+	cell->exCharNames[cell->nAttribs - 1] = 0;
 
 	//select
 	CellViewerSelectSingleOBJ(data, cell->nAttribs - 1);
@@ -2209,12 +2180,11 @@ static void CellViewerSubdivideSelection(NCERVIEWERDATA *data, int shape, int si
 		int iSel = data->selectedOBJ[i];
 
 		//get OBJ info
-		uint16_t attr[3];
-		uint32_t exAttr = 0;
 		GxOamAttrInfo info;
 		CellDecodeOamAttributes(&info, cell, iSel);
+
+		uint16_t attr[3];
 		memcpy(attr, &cell->attr[3 * iSel], sizeof(attr));
-		if (cell->exCharNames != NULL) exAttr = cell->exCharNames[iSel];
 
 		//OBJ size must be smaller than the split OBJ
 		if (info.width < splitWidth || info.height < splitHeight) continue;
@@ -2244,11 +2214,9 @@ static void CellViewerSubdivideSelection(NCERVIEWERDATA *data, int shape, int si
 		memmove(&cell->attr[3 * (iSel + nObjSplit)], &cell->attr[3 * (iSel + 1)], (nObjPrev - iSel - 1) * 3 * sizeof(uint16_t));
 
 		//insert extended attribute for new OBJ
-		if (cell->exCharNames != NULL) {
-			//insert space to ex2d char names
-			cell->exCharNames = (uint32_t *) realloc(cell->exCharNames, cell->nAttribs * sizeof(uint32_t));
-			memmove(&cell->exCharNames[iSel + nObjSplit], &cell->exCharNames[iSel + 1], (nObjPrev - iSel - 1) * sizeof(uint32_t));
-		}
+		//insert space to ex2d char names
+		cell->exCharNames = (uint32_t *) realloc(cell->exCharNames, cell->nAttribs * sizeof(uint32_t));
+		memmove(&cell->exCharNames[iSel + nObjSplit], &cell->exCharNames[iSel + 1], (nObjPrev - iSel - 1) * sizeof(uint32_t));
 
 		//write new OBJ attributes
 		for (int objX = 0; objX < nObjX; objX++) {
@@ -2283,11 +2251,8 @@ static void CellViewerSubdivideSelection(NCERVIEWERDATA *data, int shape, int si
 					charName += disp;
 				}
 
-				attr[2] = (attr[2] & ~0x03FF) | (charName & 0x03FF);
-				exAttr = charName;
-
 				memcpy(&cell->attr[3 * (iSel + objX + objY * nObjX)], attr, sizeof(attr));
-				if (cell->exCharNames != NULL) cell->exCharNames[iSel + objX + objY * nObjX] = exAttr;
+				cell->exCharNames[iSel + objX + objY * nObjX] = charName;
 			}
 		}
 		
@@ -3378,10 +3343,11 @@ static LRESULT CALLBACK NcerCreateCellWndProc(HWND hWnd, UINT msg, WPARAM wParam
 					slice->bounds.y += ofsY;
 
 					//add OBJ
-					int charName = (foundStart / granularity) << charRShift;
+					unsigned int charName = (foundStart / granularity) << charRShift;
 					cell->attr[attrBase + i * 3 + 0] = (slice->bounds.y & 0x0FF) | (affine << 8) | (affine << 9) | ((depth == 8) << 13) | (shape << 14);
 					cell->attr[attrBase + i * 3 + 1] = (slice->bounds.x & 0x1FF) | ((affineIdx & 0x1F) << 9) | (size << 14);
-					cell->attr[attrBase + i * 3 + 2] = (paletteIndex << 12) | (charName) | (prio << 10);
+					cell->attr[attrBase + i * 3 + 2] = (paletteIndex << 12) | (prio << 10);
+					cell->exCharNames[i] = charName;
 
 					//increment
 					charBase += nCharsAdd;

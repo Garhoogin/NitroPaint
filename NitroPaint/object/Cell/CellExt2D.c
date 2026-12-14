@@ -1,5 +1,8 @@
 #include "CellExt2D.h"
 
+#include <string.h>
+
+
 #define SEXT8(n)   (((n)<0x080)?(n):((n)-0x100))
 #define SEXT9(n)   (((n)<0x100)?(n):((n)-0x200))
 
@@ -485,8 +488,7 @@ static int CellArrangeBankIn1D(
 				}
 
 				if (outChars != NULL) {
-					cell->attr[3 * j + 2] = (cell->attr[3 * j + 2] & 0xFC00) | (chrName & 0x03FF);
-					if (cell->exCharNames != NULL) cell->exCharNames[j] = chrName;
+					cell->exCharNames[j] = chrName;
 
 					if (foundFlipX) cell->attr[3 * j + 1] ^= 0x1000; // flip H
 					if (foundFlipY) cell->attr[3 * j + 1] ^= 0x2000; // flip V
@@ -558,37 +560,13 @@ int CellSetBankExt2D(NCER *ncer, NCGR *ncgr, int enable) {
 	ncer->isEx2d = enable;
 	ncgr->isExChar = enable;
 
-	//for each cell, either allocate or free the extended character names. When entering
-	//extended 2D representation, we ensure the extended character names are present. When
-	//disabling extended 2D representation, free them only if the cell does not use VRAM
-	//transfer characters.
-	for (int i = 0; i < ncer->nCells; i++) {
-		if (enable) {
-			if (ncer->cells[i].exCharNames == NULL) {
-				ncer->cells[i].exCharNames = calloc(ncer->cells[i].nAttribs, sizeof(uint32_t));
-			}
-		} else {
-			if (!ncer->useVramTransferCharacters) {
-				free(ncer->cells[i].exCharNames);
-				ncer->cells[i].exCharNames = NULL;
-			}
-		}
-	}
-
 	if (enable) {
 		//save mapping mode
 		ncer->ex2dBaseMappingMode = ncer->mappingMode;
 
 		//check source mapping mode
 		if (ncer->mappingMode == GX_OBJVRAMMODE_CHAR_2D) {
-			//mapped in 2D: we will not rearrange graphics, just populate the exCharNames.
-			for (int i = 0; i < ncer->nCells; i++) {
-				NCER_CELL *cell = &ncer->cells[i];
-				for (int j = 0; j < cell->nAttribs; j++) {
-					cell->exCharNames[j] = CellGetCharacterName(cell, j);
-				}
-			}
-
+			//mapped in 2D: we will not rearrange graphics.
 			//override backing mapping mode
 			ncer->ex2dBaseMappingMode = GX_OBJVRAMMODE_CHAR_1D_32K;
 		} else {
@@ -631,14 +609,4 @@ void CellRemoveEx2dAttr(
 	//set mapping to 2D
 	ncer->isEx2d = 0;
 	ncer->mappingMode = GX_OBJVRAMMODE_CHAR_2D;
-
-	//free attributes
-	if (!ncer->useVramTransferCharacters) {
-		for (int i = 0; i < ncer->nCells; i++) {
-			NCER_CELL *cell = &ncer->cells[i];
-
-			free(cell->exCharNames);
-			cell->exCharNames = NULL;
-		}
-	}
 }
