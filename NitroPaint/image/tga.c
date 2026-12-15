@@ -20,7 +20,7 @@
 
 static int ImgiTgaIsSupportedColorDepth(unsigned int bit) {
 	if (bit == 15) return 1;  // 15-bit RGB555
-	if (bit == 16) return 1;  // 16-bit RGB565
+	if (bit == 16) return 1;  // 16-bit RGB555
 	if (bit == 24) return 1;  // 24-bit RGB
 	if (bit == 32) return 1;  // 32-bit RGBA
 	return 0;                 // other unsupported depth
@@ -29,6 +29,13 @@ static int ImgiTgaIsSupportedColorDepth(unsigned int bit) {
 static int ImgiTgaIsSupportedIndexBits(unsigned int bit) {
 	if (bit == 8) return 1;  // support 8bit indexed
 	return 0;                // other unsupported depth
+}
+
+static int ImgiTgaIsSupportedAlphaDepth(unsigned int bit) {
+	if (bit == 8) return 1;  // 8-bit alpha
+	if (bit == 1) return 1;  // 1-bit binary alpha
+	if (bit == 0) return 1;  // no alpha
+	return 0;                // other unsupported value
 }
 
 static int ImgiIsSupportedBitDepth(unsigned int bit) {
@@ -136,6 +143,10 @@ int ImgIsValidTGA(
 	//nonzero size
 	if (width == 0 || height == 0) return 0;
 
+	//check alpha
+	if (alphaBits >= depth) return 0;                                  // alpha bits must not exceed total bits
+	if (!ImgiTgaIsSupportedAlphaDepth(alphaBits)) return 0;            // must be one of the supported depths
+
 	//check the color map parameters
 	unsigned int maxCmapSize = 256;  // TODO: support other sizes?
 	if (colorMapStart > maxCmapSize) return 0;                         // color map must be within 8bit
@@ -173,21 +184,23 @@ int ImgIsValidTGA(
 	//check image format
 	switch (colorFmt) {
 		case TGA_CTYPE_CMAP:
-			//must have color map
-			if (cmapType != TGA_CMAP_PRESENT) return 0;
-			if (!ImgiTgaIsSupportedIndexBits(depth)) return 0;
-
+			//check parameters
+			if (cmapType        != TGA_CMAP_PRESENT) return 0;  // must have a color map
+			if (alphaBits                      != 0) return 0;  // doesn't support color map+alpha
+			if (!ImgiTgaIsSupportedIndexBits(depth)) return 0;  // supported color mapped depth
 			break;
+
 		case TGA_CTYPE_DIRECT:
 			//check supported color depths
 			if (!ImgiTgaIsSupportedColorDepth(depth)) return 0;
-
 			break;
+
 		case TGA_CTYPE_GRAYSCALE:
-			//support only 8bit channel width
-			if (depth != 8) return 0;
-
+			//check parameters
+			if (depth     != 8) return 0;  // support only 8bit channel width
+			if (alphaBits != 0) return 0;  // doesn't support grayscale+alpha
 			break;
+
 		case TGA_CTYPE_NONE:
 		default:
 			return 0;  // invalid specification
@@ -403,8 +416,8 @@ COLOR32 *ImgReadTga(
 	}
 
 	//perform necessary flips
-	int needsVFlip = !(attr & TGA_ATTR_VFLIP);  // flipped by default, we interpret this backwards for convenience
-	int needsHFlip = !!(attr & TGA_ATTR_HFLIP); // actual H flip
+	int needsVFlip =  !(attr & TGA_ATTR_VFLIP);  // flipped by default, we interpret this backwards for convenience
+	int needsHFlip = !!(attr & TGA_ATTR_HFLIP);  // actual H flip
 	ImgFlip(pixels, width, height, needsHFlip, needsVFlip);
 	if (pIndexed != NULL && pIndexed->bits != NULL) {
 		//flip the indexed bits
