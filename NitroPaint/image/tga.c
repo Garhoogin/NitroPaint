@@ -10,85 +10,32 @@
 #define TGA_CTYPE_GRAYSCALE    0x03  // color type: grayscale
 #define TGA_CTYPE_FMT_MASK     0x03  // color format type mask
 #define TGA_CTYPE_RLE          0x08  // RLE flag
+#define TGA_CTYPE_RSV_MASK     0xF4  // unrecognizned (treated as SBZ)
 
-#define TGA_ATTR_ALPHA_MASK    0x0F
-#define TGA_ATTR_HFLIP         0x10
-#define TGA_ATTR_VFLIP         0x20
-#define TGA_ATTR_RSV_MASK      0xC0
+#define TGA_ATTR_ALPHA_MASK    0x0F  // alpha depth bits
+#define TGA_ATTR_HFLIP         0x10  // H-flip control
+#define TGA_ATTR_VFLIP         0x20  // V-flip control
+#define TGA_ATTR_RSV_MASK      0xC0  // SBZ bits
 
 
-int ImgIsValidTGA(
-	const unsigned char *buffer,
-	unsigned int         size
-) {
-	if (size < 0x12) return 0;
-
-	unsigned int idLength      = buffer[0x00];
-	unsigned int cmapType      = buffer[0x01];
-	unsigned int colorType     = buffer[0x02];
-	unsigned int colorMapStart = buffer[0x03] | (buffer[0x04] << 8);
-	unsigned int colorMapSize  = buffer[0x05] | (buffer[0x06] << 8);
-	unsigned int colorMapDepth = buffer[0x07];
-	unsigned int depth         = buffer[0x10];
-	unsigned int attr          = buffer[0x11];
-
-	//ID length must not overflow
-	if (idLength > (size - 0x12)) return 0;
-
-	unsigned int colorFormat = colorType & TGA_CTYPE_FMT_MASK;
-	unsigned int alphaBits = attr & TGA_ATTR_ALPHA_MASK;
-	unsigned int colorFmt = colorType & TGA_CTYPE_FMT_MASK;
-
-	if (colorType & ~(TGA_CTYPE_FMT_MASK | TGA_CTYPE_RLE)) return 0;         // unallowed format
-	if (cmapType != TGA_CMAP_NONE && cmapType != TGA_CMAP_PRESENT) return 0; // only valid values
-	if (attr & TGA_ATTR_RSV_MASK) return 0;
-
-	//checking the depth
-	switch (depth) {
-		case 8:
-			//must be indexed image
-			if (colorFmt != TGA_CTYPE_CMAP) return 0;
-			break;
-		case 15:
-			//alpha not supported
-			if (alphaBits != 0) return 0;
-			break;
-		case 16:
-			//may be 0 or 1
-			if (alphaBits != 0 && alphaBits != 1) return 0;
-			break;
-		case 24:
-			//alpha not supported
-			if (alphaBits != 0) return 0;
-			break;
-		case 32:
-			//may be 0 or 8
-			if (alphaBits != 0 && alphaBits != 8) return 0;
-			break;
-		default:
-			return 0;
-	}
-
-	if (colorMapStart >= 256) return 0;                  // color map must be within 8bit
-	if (colorMapSize > (256 - colorMapStart)) return 0;  // color map must be within 8bit
-
-	//TODO: check rigorous
-	switch (colorFmt) {
-		case TGA_CTYPE_NONE:
-			return 0; // invalid specification
-		case TGA_CTYPE_CMAP:
-			if (cmapType != TGA_CMAP_PRESENT) return 0;  // needs color map present
-			if (colorMapDepth == 0) return 0;            // should have nonzero color map depth (?)
-			if (colorMapSize == 0) return 0;             // should have a nonzero color map size
-			break;
-		case TGA_CTYPE_DIRECT:
-			break;
-		case TGA_CTYPE_GRAYSCALE:
-			break;
-	}
-	return 1;
+static int ImgiTgaIsSupportedColorDepth(unsigned int bit) {
+	if (bit == 15) return 1;  // 15-bit RGB555
+	if (bit == 16) return 1;  // 16-bit RGB565
+	if (bit == 24) return 1;  // 24-bit RGB
+	if (bit == 32) return 1;  // 32-bit RGBA
+	return 0;                 // other unsupported depth
 }
 
+static int ImgiTgaIsSupportedIndexBits(unsigned int bit) {
+	if (bit == 8) return 1;  // support 8bit indexed
+	return 0;                // other unsupported depth
+}
+
+static int ImgiIsSupportedBitDepth(unsigned int bit) {
+	if (ImgiTgaIsSupportedColorDepth(bit)) return 1;  // full color supported
+	if (ImgiTgaIsSupportedIndexBits(bit))  return 1;  // indexed color supported
+	return 0;
+}
 
 static COLOR32 ImgiTgaReadColor(const unsigned char *p, unsigned int depth) {
 	uint32_t rgb = 0;
@@ -115,6 +62,141 @@ static COLOR32 ImgiTgaReadColor(const unsigned char *p, unsigned int depth) {
 	}
 	return 0;
 }
+
+static int ImgiTgaValidateBitmapBits(
+	const unsigned char *buffer,
+	unsigned int         bufferSize,
+	unsigned int         width,
+	unsigned int         height,
+	int                  depth,
+	int                  rle
+) {
+	unsigned int nPx = width * height;
+
+	if (!rle) {
+
+		//direct store pixel
+		unsigned int sizeBits = nPx * depth;
+		if (sizeBits > bufferSize) return 0;
+
+	} else {
+
+		//RLE trial decode
+		unsigned int nPxRead = 0, offset = 0;
+		while (nPxRead < nPx) {
+			if (offset >= bufferSize) return 0;
+
+			unsigned int b = buffer[offset++];
+			unsigned int num = (b & 0x7F) + 1, rlFlag = b & 0x80;
+			unsigned int nColStore = rlFlag ? 1 : num;
+
+			//check source
+			if ((bufferSize - offset) < (depth * nColStore)) return 0;
+			offset += depth * nColStore;
+
+			//check dest
+			if ((nPx - nPxRead) < num) return 0;
+			nPxRead += num;
+		}
+
+	}
+	return 1;
+}
+
+int ImgIsValidTGA(
+	const unsigned char *buffer,
+	unsigned int         size
+) {
+	if (size < 0x12) return 0;
+
+	//header fields
+	unsigned int idLength      = buffer[0x00];
+	unsigned int cmapType      = buffer[0x01];
+	unsigned int colorType     = buffer[0x02];
+	unsigned int colorMapStart = buffer[0x03] | (buffer[0x04] << 8);
+	unsigned int colorMapSize  = buffer[0x05] | (buffer[0x06] << 8);
+	unsigned int colorMapDepth = buffer[0x07];
+	unsigned int width         = buffer[0x0C] | (buffer[0x0D] << 8);
+	unsigned int height        = buffer[0x0E] | (buffer[0x0F] << 8);
+	unsigned int depth         = buffer[0x10];
+	unsigned int attr          = buffer[0x11];
+
+	//ID length must not overflow
+	if (idLength > (size - 0x12)) return 0;
+	unsigned int ofsBits = 0x12 + idLength;
+
+	int rle                = colorType & TGA_CTYPE_RLE;
+	unsigned int colorFmt  = colorType & TGA_CTYPE_FMT_MASK;
+	unsigned int alphaBits = attr & TGA_ATTR_ALPHA_MASK;
+
+	if (attr      &                             TGA_ATTR_RSV_MASK) return 0;  // reserved bits set
+	if (colorType &                            TGA_CTYPE_RSV_MASK) return 0;  // unallowed format
+	if (cmapType != TGA_CMAP_NONE && cmapType != TGA_CMAP_PRESENT) return 0;  // only valid values
+
+	//nonzero size
+	if (width == 0 || height == 0) return 0;
+
+	//check the color map parameters
+	unsigned int maxCmapSize = 256;  // TODO: support other sizes?
+	if (colorMapStart > maxCmapSize) return 0;                         // color map must be within 8bit
+	if (colorMapSize > (maxCmapSize - colorMapStart)) return 0;        // color map must be within 8bit
+
+	//check image bit depth
+	unsigned int bytesPerPixel = (depth + 7) / 8;
+	if (!ImgiIsSupportedBitDepth(depth)) return 0;
+
+	//check color map depth
+	unsigned int colorMapEntrySize = (colorMapDepth + 7) / 8;
+	if (cmapType == TGA_CMAP_PRESENT) {
+		//when color map is present, it must not have 0 depth
+		if (colorMapDepth == 0) return 0;
+	} else {
+		//otherwise, we allow the color map to exist, but it must have a valid depth.
+		//it will not be parsed.
+	}
+
+	//check color map data
+	if (colorMapDepth != 0) {
+		//valid depth
+		if (!ImgiTgaIsSupportedColorDepth(colorMapDepth)) return 0;
+
+		//check color map size
+		unsigned int colorMapSzBytes = colorMapSize * colorMapEntrySize;
+		if ((size - ofsBits) < colorMapSzBytes) return 0;
+
+		ofsBits += colorMapSzBytes;
+	}
+
+	buffer += ofsBits;
+	unsigned int bitsSize = size - ofsBits;
+
+	//check image format
+	switch (colorFmt) {
+		case TGA_CTYPE_CMAP:
+			//must have color map
+			if (cmapType != TGA_CMAP_PRESENT) return 0;
+			if (!ImgiTgaIsSupportedIndexBits(depth)) return 0;
+
+			break;
+		case TGA_CTYPE_DIRECT:
+			//check supported color depths
+			if (!ImgiTgaIsSupportedColorDepth(depth)) return 0;
+
+			break;
+		case TGA_CTYPE_GRAYSCALE:
+			//support only 8bit channel width
+			if (depth != 8) return 0;
+
+			break;
+		case TGA_CTYPE_NONE:
+		default:
+			return 0;  // invalid specification
+	}
+
+	//validate bits
+	return ImgiTgaValidateBitmapBits(buffer, bitsSize, width, height, bytesPerPixel, rle);
+}
+
 
 static void ImgiReadTgaDirect(
 	COLOR32             *px,
@@ -200,9 +282,7 @@ static void ImgiReadTgaIndexedCommon(
 
 	//map colors
 	for (unsigned int i = 0; i < nPx; i++) {
-		unsigned int index = indexed[i];
-		if (index < nColors) px[i] = palette[indexed[i]];
-		else                 px[i] = 0;
+		px[i] = palette[indexed[i]];
 	}
 
 	//output indexed image data
@@ -278,27 +358,53 @@ COLOR32 *ImgReadTga(
 	unsigned int depthBytes = (depth + 7) / 8;
 	unsigned int colorTableDepthBytes = (colorTableDepth + 7) / 8;
 
+	COLOR32 *pixels = (COLOR32 *) calloc(width * height, sizeof(COLOR32));
+	if (pixels == NULL) return NULL;  // error
+
 	*pWidth = width;
 	*pHeight = height;
 	buffer += dataOffset;
 
-	COLOR32 *pixels = (COLOR32 *) calloc(width * height, sizeof(COLOR32));
 	switch (colorFormat) {
 		case TGA_CTYPE_DIRECT:
-			ImgiReadTgaDirect(pixels, width, height, buffer, depthBytes, colorType & TGA_CTYPE_RLE, pIndexed);
+			ImgiReadTgaDirect(
+				pixels,
+				width,
+				height,
+				buffer,
+				depthBytes,
+				colorType & TGA_CTYPE_RLE,
+				pIndexed
+			);
 			break;
 		case TGA_CTYPE_CMAP:
-			ImgiReadTgaMapped(pixels, width, height, buffer, colorTableBase, colorTableLength, colorTableDepthBytes, colorType & TGA_CTYPE_RLE, pIndexed);
+			ImgiReadTgaMapped(
+				pixels,
+				width,
+				height,
+				buffer,
+				colorTableBase,
+				colorTableLength,
+				colorTableDepthBytes,
+				colorType & TGA_CTYPE_RLE,
+				pIndexed
+			);
 			break;
-		case TGA_CTYPE_GRAYSCALE: //unsupported
-			ImgiReadTgaGrayscale(pixels, width, height, buffer, colorType & TGA_CTYPE_RLE, pIndexed);
+		case TGA_CTYPE_GRAYSCALE:
+			ImgiReadTgaGrayscale(
+				pixels,
+				width,
+				height,
+				buffer,
+				colorType & TGA_CTYPE_RLE,
+				pIndexed
+			);
 			break;
 	}
 
 	//perform necessary flips
-
-	int needsVFlip = !(attr & 0x20);  // flipped by default, we interpret this backwards for convenience
-	int needsHFlip = !!(attr & 0x10); // actual H flip
+	int needsVFlip = !(attr & TGA_ATTR_VFLIP);  // flipped by default, we interpret this backwards for convenience
+	int needsHFlip = !!(attr & TGA_ATTR_HFLIP); // actual H flip
 	ImgFlip(pixels, width, height, needsHFlip, needsVFlip);
 	if (pIndexed != NULL && pIndexed->bits != NULL) {
 		//flip the indexed bits
