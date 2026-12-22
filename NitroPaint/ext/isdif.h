@@ -105,24 +105,45 @@ typedef enum IsdShareMode_ {
 } IsdShareMode;
 
 // -----------------------------------------------------------------------------------------------
+// Name: enum IsdWatchpointTrigger
+//
+// Watchpoint control values.
+//
+// Values:
+//   See ARM9E-S Technical Reference Manual.
+// -----------------------------------------------------------------------------------------------
+typedef enum IsdWatchpointControl_ {
+	ISD_WPCTL_DATA_READ    = (0<<0),
+	ISD_WPCTL_DATA_WRITE   = (1<<0),
+	ISD_WPCTL_DATA_DMAS_00 = (0<<1),
+	ISD_WPCTL_DATA_DMAS_01 = (1<<1),
+	ISD_WPCTL_DATA_DMAS_10 = (2<<1),
+	ISD_WPCTL_DATA_DMAS_11 = (3<<1),
+	ISD_WPCTL_INST_ARM     = (0<<1),
+	ISD_WPCTL_INST_THUMB   = (1<<1),
+	ISD_WPCTL_DATA         = (1<<3),
+	ISD_WPCTL_INST         = (0<<3),
+	ISD_WPCTL_DBGEXT       = (1<<5),
+	ISD_WPCTL_CHAIN0       = (0<<6),
+	ISD_WPCTL_CHAIN1       = (1<<6),
+	ISD_WPCTL_RANGE        = (1<<7),
+	ISD_WPCTL_ENABLE       = (1<<8)
+} IsdWatchpointControl;
+
+// -----------------------------------------------------------------------------------------------
 // Name: struct IsdMonStatus
 //
 // The status of the monitor program.
 //
 // Values:
-//   proc                        Which processor the monitor status is retrieved for. Use the
-//                               IsdProc enum.
-//   field1                      ?
+//   proc                        Which processor the monitor status is retrieved for.
 //   cmdComplete                 Indicates that the command is complete when nonzero.
 //   fiqEnter                    Indicates the FIQ program is running when nonzero.
-//   monStatus                   ?
 // -----------------------------------------------------------------------------------------------
 typedef struct IsdMonStatus_ {
-	unsigned char proc;             // indicates which processor (0=main, 1=sub)
-	unsigned char field1;
-	unsigned char cmdComplete;      // indicates the command is complete
-	unsigned char fiqEnter;         // indicates the FIQ handler is ready
-	uint32_t monStatus;             // ? (0=in process, 1=complete, 2=unknown?)
+	IsdProc proc;
+	unsigned char cmdComplete;
+	unsigned char fiqEnter;
 } IsdMonStatus;
 
 typedef struct IsdDevice_ IsdDevice;
@@ -137,6 +158,9 @@ int IsdifResume(void);
 int IsdifReadMem(void *dest, uint32_t src, size_t size);
 int IsdifWriteMem(uint32_t dest, const void *src, size_t size);
 int IsdifGetMonStatus(IsdMonStatus *pStatus);
+int IsdifExecCode(const void *buf, size_t size);
+int IsdifSetDataWatchpoint(int i, uint32_t a, uint32_t aMask, uint32_t d, uint32_t dMask, IsdWatchpointControl ctl);
 void IsdifGetSerial(unsigned char *buf);
+
 
 IsdStatus IsdGetLastError(void);

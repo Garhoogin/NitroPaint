@@ -8,7 +8,10 @@
 #include "object/NitroCharacter.h"
 #include "object/NitroScreen.h"
 #include "object/NitroCell.h"
+#include "object/NitroTexArc.h"
 #include "texture.h"
+
+#include <stdio.h>
 
 
 extern int ilog2(int x);
@@ -76,6 +79,7 @@ typedef enum GxVramBank_ {
 #define ADDR_OAM            0x07000000
 #define ADDR_OAM_SUB        0x07000400
 
+#define TEX_PLTT_SLOT_SIZE      0x4000
 #define EXT_PLTT_SLOT_SIZE      0x2000
 #define OAM_SIZE                 0x400
 
@@ -84,7 +88,7 @@ typedef enum GxVramBank_ {
 
 
 
-typedef struct GxExtPltt_ {
+typedef struct GxVram_ {
 	union {
 		struct {
 			unsigned char mainBG [4 * EXT_PLTT_SLOT_SIZE];
@@ -94,7 +98,14 @@ typedef struct GxExtPltt_ {
 		};
 		unsigned char pltt[2][2][4][EXT_PLTT_SLOT_SIZE];
 	};
-} GxExtPltt;
+	unsigned char texImage[0x80000];
+	unsigned char texPltt[0x20000];
+} GxVram;
+
+typedef enum GxVramDumpFlag_ {
+	GX_VRAM_DUMP_2D = (1<<0),
+	GX_VRAM_DUMP_3D = (1<<1)
+} GxVramDumpFlag;
 
 
 // ----- Graphics control
@@ -132,67 +143,138 @@ typedef struct GxVramCnt_ {
 
 
 
-static int GxdReadExtPltt(GxExtPltt *pExtPltt) {
+static int GxdReadVRAM(GxVram *pVram, GxVramDumpFlag flag) {
 	//default state is to read zeros when no banks are mapped.
-	memset(pExtPltt, 0, sizeof(GxExtPltt));
+	memset(pVram, 0, sizeof(GxVram));
 	
 	GxVramCnt vramCnt = { 0 }, newCnt = { 0 };
 	if (!IsdifReadMem(&vramCnt, ADDR_VRAMCNT, sizeof(GxVramCnt))) return 0;
 
-	//TODO: check VRAM before pulling them all down?
-
-	//pull each bank E-I down to LCDC.
+	//copy of VRAM state
 	memcpy(&newCnt, &vramCnt, sizeof(GxVramCnt));
+
+	if (flag & GX_VRAM_DUMP_3D) {
+		//pull banks A-D down to LCDC, but NOT banks C or D if mapped to the subprocessor!
+		newCnt.VRAM_A_CNT = VRAM_CNT_ENABLE | VRAM_CNT_MST_LCDC;
+		newCnt.VRAM_B_CNT = VRAM_CNT_ENABLE | VRAM_CNT_MST_LCDC;
+		if ((newCnt.VRAM_C_CNT & 0x87) != 0x82) newCnt.VRAM_C_CNT = VRAM_CNT_ENABLE | VRAM_CNT_MST_LCDC;
+		if ((newCnt.VRAM_D_CNT & 0x87) != 0x82) newCnt.VRAM_D_CNT = VRAM_CNT_ENABLE | VRAM_CNT_MST_LCDC;
+	}
+
+	//banks E, F, G to LCDC (2D and 3D graphics may both use)
 	newCnt.VRAM_E_CNT = VRAM_CNT_ENABLE | VRAM_CNT_MST_LCDC;
 	newCnt.VRAM_F_CNT = VRAM_CNT_ENABLE | VRAM_CNT_MST_LCDC;
 	newCnt.VRAM_G_CNT = VRAM_CNT_ENABLE | VRAM_CNT_MST_LCDC;
-	newCnt.VRAM_H_CNT = VRAM_CNT_ENABLE | VRAM_CNT_MST_LCDC;
-	newCnt.VRAM_I_CNT = VRAM_CNT_ENABLE | VRAM_CNT_MST_LCDC;
+
+	if (flag & GX_VRAM_DUMP_2D) {
+		//anks H, I to LCDC
+		newCnt.VRAM_H_CNT = VRAM_CNT_ENABLE | VRAM_CNT_MST_LCDC;
+		newCnt.VRAM_I_CNT = VRAM_CNT_ENABLE | VRAM_CNT_MST_LCDC;
+	}
+
 	if (!IsdifWriteMem(ADDR_VRAMCNT, &newCnt, sizeof(GxVramCnt))) return 0;
 
 	//check each bank for its extended palette configuration. If it's mapped to ext pltt,
 	//copy it out from LCDC.
+	unsigned int aSlot = (vramCnt.VRAM_A_CNT & VRAM_CNT_OFS_MASK) >> VRAM_CNT_OFS_SHIFT;
+	unsigned int bSlot = (vramCnt.VRAM_B_CNT & VRAM_CNT_OFS_MASK) >> VRAM_CNT_OFS_SHIFT;
+	unsigned int cSlot = (vramCnt.VRAM_C_CNT & VRAM_CNT_OFS_MASK) >> VRAM_CNT_OFS_SHIFT;
+	unsigned int dSlot = (vramCnt.VRAM_D_CNT & VRAM_CNT_OFS_MASK) >> VRAM_CNT_OFS_SHIFT;
 	unsigned int fSlot = (vramCnt.VRAM_F_CNT & VRAM_CNT_OFS_MASK) >> VRAM_CNT_OFS_SHIFT;
 	unsigned int gSlot = (vramCnt.VRAM_G_CNT & VRAM_CNT_OFS_MASK) >> VRAM_CNT_OFS_SHIFT;
 
+	//slot selection for texpltt
+	static const unsigned char texPlttSlots[4] = { 0, 1, 4, 5 };
+
+	//bank A
+	switch (vramCnt.VRAM_A_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
+		case 0x83:  // A -> tex image
+			if (!(flag & GX_VRAM_DUMP_3D)) break;
+			if (!IsdifReadMem(pVram->texImage + aSlot * GX_VRAM_A_SIZE, GX_VRAM_A_ADDR, GX_VRAM_A_SIZE)) return 0;
+			break;
+	}
+
+	//bank B
+	switch (vramCnt.VRAM_B_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
+		case 0x83:  // B -> tex image
+			if (!(flag & GX_VRAM_DUMP_3D)) break;
+			if (!IsdifReadMem(pVram->texImage + bSlot * GX_VRAM_B_SIZE, GX_VRAM_B_ADDR, GX_VRAM_B_SIZE)) return 0;
+			break;
+	}
+
+	//bank C
+	switch (vramCnt.VRAM_C_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
+		case 0x83:  // C -> tex image
+			if (!(flag & GX_VRAM_DUMP_3D)) break;
+			if (!IsdifReadMem(pVram->texImage + cSlot * GX_VRAM_C_SIZE, GX_VRAM_C_ADDR, GX_VRAM_C_SIZE)) return 0;
+			break;
+	}
+
+	//bank D
+	switch (vramCnt.VRAM_D_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
+		case 0x83:  // D -> tex image
+			if (!(flag & GX_VRAM_DUMP_3D)) break;
+			if (!IsdifReadMem(pVram->texImage + dSlot * GX_VRAM_D_SIZE, GX_VRAM_D_ADDR, GX_VRAM_D_SIZE)) return 0;
+			break;
+	}
+
 	//bank E
 	switch (vramCnt.VRAM_E_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
+		case 0x83:  // E -> tex pltt (all 64KB to all 4 slots)
+			if (!(flag & GX_VRAM_DUMP_3D)) break;
+			if (!IsdifReadMem(pVram->texPltt, GX_VRAM_E_ADDR, GX_VRAM_E_SIZE)) return 0;
+			break;
 		case 0x84:  // E -> main BG ext pltt (low 32KB to all 4 slots)
-			if (!IsdifReadMem(pExtPltt->mainBG, GX_VRAM_E_ADDR, GX_VRAM_E_SIZE / 2)) return 0;
+			if (!(flag & GX_VRAM_DUMP_2D)) break;
+			if (!IsdifReadMem(pVram->mainBG, GX_VRAM_E_ADDR, GX_VRAM_E_SIZE / 2)) return 0;
 			break;
 	}
 
 	//bank F
 	switch (vramCnt.VRAM_F_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
+		case 0x83:  // G -> tex pltt
+			if (!(flag & GX_VRAM_DUMP_3D)) break;
+			if (!IsdifReadMem(pVram->texPltt + texPlttSlots[fSlot] * TEX_PLTT_SLOT_SIZE, GX_VRAM_F_ADDR, GX_VRAM_F_SIZE)) return 0;
+			break;
 		case 0x84:  // F -> main BG ext pltt
-			if (!IsdifReadMem(&pExtPltt->mainBG[(fSlot & 1) * EXT_PLTT_SLOT_SIZE], GX_VRAM_F_ADDR, GX_VRAM_F_SIZE)) return 0;
+			if (!(flag & GX_VRAM_DUMP_2D)) break;
+			if (!IsdifReadMem(&pVram->mainBG[(fSlot & 1) * EXT_PLTT_SLOT_SIZE], GX_VRAM_F_ADDR, GX_VRAM_F_SIZE)) return 0;
 			break;
 		case 0x85:  // F -> main OBJ ext pltt
-			if (!IsdifReadMem(&pExtPltt->mainOBJ[(fSlot & 1) * EXT_PLTT_SLOT_SIZE], GX_VRAM_F_ADDR, GX_VRAM_F_SIZE)) return 0;
+			if (!(flag & GX_VRAM_DUMP_2D)) break;
+			if (!IsdifReadMem(&pVram->mainOBJ[(fSlot & 1) * EXT_PLTT_SLOT_SIZE], GX_VRAM_F_ADDR, GX_VRAM_F_SIZE)) return 0;
 			break;
 	}
 
 	//bank G
 	switch (vramCnt.VRAM_G_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
+		case 0x83:  // G -> tex pltt
+			if (!(flag & GX_VRAM_DUMP_3D)) break;
+			if (!IsdifReadMem(pVram->texPltt + texPlttSlots[gSlot] * TEX_PLTT_SLOT_SIZE, GX_VRAM_G_ADDR, GX_VRAM_G_SIZE)) return 0;
+			break;
 		case 0x84:  // G -> main BG ext pltt
-			if (!IsdifReadMem(&pExtPltt->mainBG[(gSlot & 1) * EXT_PLTT_SLOT_SIZE], GX_VRAM_G_ADDR, GX_VRAM_G_SIZE)) return 0;
+			if (!(flag & GX_VRAM_DUMP_2D)) break;
+			if (!IsdifReadMem(&pVram->mainBG[(gSlot & 1) * EXT_PLTT_SLOT_SIZE], GX_VRAM_G_ADDR, GX_VRAM_G_SIZE)) return 0;
 			break;
 		case 0x85:  // G -> main OBJ ext pltt
-			if (!IsdifReadMem(&pExtPltt->mainOBJ[(gSlot & 1) * EXT_PLTT_SLOT_SIZE], GX_VRAM_G_ADDR, GX_VRAM_G_SIZE)) return 0;
+			if (!(flag & GX_VRAM_DUMP_2D)) break;
+			if (!IsdifReadMem(&pVram->mainOBJ[(gSlot & 1) * EXT_PLTT_SLOT_SIZE], GX_VRAM_G_ADDR, GX_VRAM_G_SIZE)) return 0;
 			break;
 	}
 
 	//bank H
 	switch (vramCnt.VRAM_H_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
 		case 0x82:  // H -> sub BG ext pltt
-			if (!IsdifReadMem(pExtPltt->subBG, GX_VRAM_H_ADDR, GX_VRAM_H_SIZE)) return 0;
+			if (!(flag & GX_VRAM_DUMP_2D)) break;
+			if (!IsdifReadMem(pVram->subBG, GX_VRAM_H_ADDR, GX_VRAM_H_SIZE)) return 0;
 			break;
 	}
 
 	//bank I
 	switch (vramCnt.VRAM_I_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
 		case 0x83:  // I -> sub OBJ ext pltt
-			if (!IsdifReadMem(pExtPltt->subOBJ, GX_VRAM_I_ADDR, GX_VRAM_I_SIZE)) return 0;
+			if (!(flag & GX_VRAM_DUMP_2D)) break;
+			if (!IsdifReadMem(pVram->subOBJ, GX_VRAM_I_ADDR, GX_VRAM_I_SIZE)) return 0;
 			break;
 	}
 
@@ -215,9 +297,9 @@ static IsdStatus GxdDumpPalette(NCLR **pNclr, int sub, int obj, int extPltt, int
 		if (!IsdifReadMem(pltt, srcAddr, plttSize)) goto Error;
 	} else {
 		//get ext palette slot
-		GxExtPltt *extPltt = (GxExtPltt *) calloc(1, sizeof(GxExtPltt));
+		GxVram *extPltt = (GxVram *) calloc(1, sizeof(GxVram));
 
-		if (GxdReadExtPltt(extPltt)) {
+		if (GxdReadVRAM(extPltt, GX_VRAM_DUMP_2D)) {
 			memcpy(pltt, extPltt->pltt[sub][obj][slot], EXT_PLTT_SLOT_SIZE);
 			free(extPltt);
 		} else {
@@ -623,7 +705,7 @@ typedef struct DumpGraphicsDialogData_ {
 	int connected;
 } DumpGraphicsDialogData;
 
-static void DumpGraphics(DumpGraphicsDialogData *data, int sub, int obj, int bgLayer) {
+static void DumpGraphics_2D(DumpGraphicsDialogData *data, int sub, int obj, int bgLayer) {
 	GxRegs *regs = sub ? &data->regsSub : &data->regsMain;
 
 	//construct the object
@@ -677,6 +759,242 @@ static void DumpGraphics(DumpGraphicsDialogData *data, int sub, int obj, int bgL
 	if (ncer != NULL) NpOpenObject(data->hWndMain, &ncer->header);
 	if (nscr != NULL) NpOpenObject(data->hWndMain, &nscr->header);
 	if (tex  != NULL) NpOpenObject(data->hWndMain, &tex ->header);
+}
+
+
+#define GX_LOG_PRG_STACK_ADDR 0x02400000
+#define GX_LOG_OUT_ADDR       0x02400200
+#define GX_LOG_PRG_LOAD_ADDR  0x02480000
+
+typedef struct GxTexLogEntry_ {
+	uint32_t texImageParam;
+	uint32_t texPlttBase;
+} GxTexLogEntry;
+
+static int GxTexLogEntryComparator(const void *p1, const void *p2) {
+	const GxTexLogEntry *e1 = (const GxTexLogEntry *) p1;
+	const GxTexLogEntry *e2 = (const GxTexLogEntry *) p2;
+
+	//arrange bits so the address is most significant for comparison
+	uint32_t x1 = (e1->texImageParam >> 16) | (e1->texImageParam << 16);
+	uint32_t x2 = (e2->texImageParam >> 16) | (e2->texImageParam << 16);
+	if (x1 < x2) return -1;
+	if (x1 > x2) return  1;
+
+	//second: compare TEXPLTT_BASE
+	if (e1->texPlttBase < e2->texPlttBase) return -1;
+	if (e1->texPlttBase > e2->texPlttBase) return  1;
+	return 0;
+}
+
+static int U32Comparator(const void *p1, const void *p2) {
+	uint32_t u1 = (*(const uint32_t *) p1);
+	uint32_t u2 = (*(const uint32_t *) p2);
+	if ((u1 & 0xFFFF) < (u2 & 0xFFFF)) return -1;  // low bits for address (compare first)
+	if ((u1 & 0xFFFF) > (u2 & 0xFFFF)) return  1;
+	if (u1 < u2) return -1;  // full word (compare second)
+	if (u1 > u2) return  1;
+	return 0;
+}
+
+static int DumpGraphics_3D(DumpGraphicsDialogData *data) {
+	//list for textures
+	StList listPair, listTexImage, listTexPltt;
+	StListCreateInline(&listPair, GxTexLogEntry, NULL);
+	StListCreateInline(&listTexImage, uint32_t, NULL);
+	StListCreateInline(&listTexPltt, uint32_t, NULL);
+
+	int status = 0;
+	GxVram *vram = NULL;
+	GxTexLogEntry *log = NULL;
+	unsigned char *code = NULL, *thunk = NULL;
+
+	//first, extract VRAM content
+	vram = (GxVram *) calloc(1, sizeof(GxVram));
+	GxdReadVRAM(vram, GX_VRAM_DUMP_3D);
+
+	//test
+	thunk = (unsigned char *) calloc(0x600, 1);
+
+	unsigned int codeSize;
+	code = IoReadWholeFile(L"gxinter.bin", &codeSize);
+
+	//load code to 02480000
+	if (!IsdifWriteMem(GX_LOG_PRG_LOAD_ADDR, code, codeSize)) goto Cleanup;
+
+	//load init thunk
+	*(uint32_t *) (thunk + 0x5F8) = 0xE51FF004;            // LDR PC, [PC, #-4]
+	*(uint32_t *) (thunk + 0x5FC) = GX_LOG_PRG_LOAD_ADDR;  // addr of load
+	if (!IsdifExecCode(thunk, 0x600)) goto Cleanup;
+
+	//set watchpoints (writes to certain IO range)
+	IsdWatchpointControl ctl = ISD_WPCTL_DATA | ISD_WPCTL_DATA_WRITE | ISD_WPCTL_ENABLE;
+	if (!IsdifSetDataWatchpoint(0, 0x04000080, 0x0000007F, 0, 0xFFFFFFFF, ctl)) goto Cleanup;
+	if (!IsdifSetDataWatchpoint(1, 0x04000400, 0x000001FF, 0, 0xFFFFFFFF, ctl)) goto Cleanup;
+
+	//resume execute
+	if (!IsdifResume()) goto Cleanup;
+
+	// ----- Sampling...
+	MessageBox(data->hWnd, L"Sampling...\n\nPress OK to end sampling.", L"Dump Graphics", MB_ICONINFORMATION);
+	// ----- Sampling...
+
+	//interrupt again to inspect
+	if (!IsdifStop()) goto Cleanup;
+
+	// ----- Prompt for extraction mode
+	int oneToOne = MessageBox(data->hWnd, L"Export texture and palette 1:1?", L"Dump Graphics", MB_ICONQUESTION | MB_YESNO) == IDYES;
+	// -----
+
+	//# entry
+	uint16_t nEntry;
+	if (!IsdifReadMem(&nEntry, GX_LOG_OUT_ADDR + 0x10, sizeof(nEntry))) goto Cleanup;
+
+	//read log
+	log = (GxTexLogEntry *) calloc(nEntry, sizeof(GxTexLogEntry));
+	if (!IsdifReadMem(log, GX_LOG_OUT_ADDR + 0x14, 8 * nEntry)) goto Cleanup;
+
+	//mark for termination
+	uint32_t terminateFlag = 0xDEADCCCC;  // terminate from PC signature
+	if (!IsdifWriteMem(GX_LOG_OUT_ADDR + 0x00, &terminateFlag, sizeof(terminateFlag))) goto Cleanup;
+
+	//disable watchpoints
+	if (!IsdifSetDataWatchpoint(0, 0, 0, 0, 0, 0)) goto Cleanup;
+	if (!IsdifSetDataWatchpoint(1, 0, 0, 0, 0, 0)) goto Cleanup;
+
+	//leave monitor, then re-enter to clean up. Leave entered.
+	if (!IsdifResume()) goto Cleanup;
+	if (!IsdifStop()) goto Cleanup;
+
+	//retain unique pairs from the original log
+	for (unsigned int i = 0; i < nEntry; i++) {
+		if (StListIndexOf(&listPair, &log[i]) == ST_INDEX_NOT_FOUND) {
+			StListAdd(&listPair, &log[i]);
+		}
+	}
+	StListSort(&listPair, GxTexLogEntryComparator);
+
+	//sorted list of teximage, texpltt
+	for (unsigned int i = 0; i < listPair.length; i++) {
+		GxTexLogEntry ent;
+		StListGet(&listPair, i, &ent);
+		uint32_t texImageParam = ent.texImageParam;
+		uint32_t texPlttBase   = ent.texPlttBase;
+
+		int texfmt = FORMAT(texImageParam);
+		if (texfmt == 0) continue;  // no texture selected
+
+		//adjust TEXPLTT_BASE: shift left by 1 if not palette4.
+		if (texfmt != GX_TEXFMT_PLTT4) texPlttBase <<= 1;
+
+		//if direct format, set TEXPLTT_BASE to 0
+		if (texfmt == GX_TEXFMT_DIRECT) texPlttBase = 0;
+
+		unsigned int idxTex = StListIndexOf(&listTexImage, &texImageParam);
+		unsigned int idxPlt = StListIndexOf(&listTexPltt, &texPlttBase);
+
+		//in 1:1 mode, a texture/palette is emitted even if it is output already,
+		//to maintain 1:1 correspondence in output (pairs are unique by here)
+		if (oneToOne || idxTex == ST_INDEX_NOT_FOUND) {
+			StListAdd(&listTexImage, &texImageParam);
+		}
+		if (oneToOne || (texfmt != GX_TEXFMT_DIRECT && idxPlt == ST_INDEX_NOT_FOUND)) {
+			StListAdd(&listTexPltt, &texPlttBase);
+		}
+	}
+
+	if (!oneToOne) {
+		//sort both lists
+		StListSort(&listTexImage, U32Comparator);
+		StListSort(&listTexPltt, U32Comparator);
+	}
+
+	//build TexArc
+	TexArc *arc = (TexArc *) ObjAlloc(FILE_TYPE_NSBTX, NSBTX_TYPE_NNS);
+	arc->nTextures = listTexImage.length;
+	arc->nPalettes = listTexPltt.length;
+	arc->textures = (TEXELS *) calloc(listTexImage.length, sizeof(TEXELS));
+	arc->palettes = (PALETTE *) calloc(listTexPltt.length, sizeof(PALETTE));
+
+	//append texture
+	for (unsigned int i = 0; i < listTexImage.length; i++) {
+		char namebuf[16];
+		TEXELS *tex = &arc->textures[i];
+		
+		uint32_t texImageParam = 0;
+		StListGet(&listTexImage, i, &texImageParam);
+		if (!oneToOne) {
+			sprintf(namebuf, "%08X", texImageParam);
+		} else {
+			uint32_t texPlttBase = 0;
+			StListGet(&listTexPltt, i, &texPlttBase);
+			sprintf(namebuf, "%08X:%05X", texImageParam, (texPlttBase << 3) & 0xFFFFF);
+		}
+
+		uint32_t addr = (texImageParam & GX_TEXIMAGE_PARAM_ADDR_MASK) << 3;
+
+		tex->texImageParam = texImageParam;
+		tex->height = TEXH(texImageParam);
+		tex->name = _strdup(namebuf);
+
+		unsigned int texelSize = TxGetTexelSizeFull(tex);
+		tex->texel = calloc(texelSize, 1);
+		memcpy(tex->texel, vram->texImage + addr, texelSize);
+
+		if (FORMAT(texImageParam) == GX_TEXFMT_TEX4x4) {
+			unsigned int idxSize = texelSize / 2;
+			tex->cmp = (uint16_t *) calloc(idxSize, 1);
+
+			uint32_t idxAddr = 0;
+			if (addr < 0x40000) {
+				//slot 0,1
+				idxAddr = 0x20000 + (addr & 0x1FFFF) / 2;
+			} else {
+				//slot 1,2
+				idxAddr = 0x20000 + 0x10000 + (addr & 0x1FFFF) / 2;
+			}
+			memcpy(tex->cmp, vram->texImage + idxAddr, idxSize);
+		}
+	}
+
+	//append palette
+	for (unsigned int i = 0; i < listTexPltt.length; i++) {
+		char namebuf[16];
+		PALETTE *pltt = &arc->palettes[i];
+
+		uint32_t texPlttBase = 0;
+		StListGet(&listTexPltt, i, &texPlttBase);
+		if (!oneToOne) {
+			sprintf(namebuf, "%05X", (texPlttBase << 3) & 0xFFFFF);
+		} else {
+			uint32_t texImageParam = 0;
+			StListGet(&listTexImage, i, &texImageParam);
+			sprintf(namebuf, "%08X:%05X", texImageParam, (texPlttBase << 3) & 0xFFFFF);
+		}
+
+		uint32_t addr = texPlttBase << 3;
+
+		unsigned int nColors = 0x8000; // TODO
+		
+		pltt->nColors = nColors;
+		pltt->pal = (COLOR *) calloc(nColors, sizeof(COLOR));
+		pltt->name = _strdup(namebuf);
+		memcpy(pltt->pal, vram->texPltt + addr, nColors * sizeof(COLOR));
+	}
+
+	NpOpenObject(data->hWndMain, &arc->header);
+	status = 1;
+
+Cleanup:
+	StListFree(&listPair);
+	StListFree(&listTexImage);
+	StListFree(&listTexPltt);
+	free(thunk);
+	free(code);
+	free(vram);
+	free(log);
+
+	return status;
 }
 
 
@@ -839,9 +1157,24 @@ static void DumpGraphicsDialogOnDump(HWND hWnd, HWND hWndCtl, int cmd, void *par
 	//OBJ, BG0, BG1, BG2, BG3
 	int dumpOBJ = (iSource % 5) == 0;
 	int bgLayer = dumpOBJ ? -1 : ((iSource % 5) - 1);
+	
+	int is3d = 0;
+	if (!sub && bgLayer != -1) {
+		GxBgInfo info;
+		GxdGetBgInfo(&data->regsMain, bgLayer, &info);
+		if (info.type == BGTYPE_3D) is3d = 1;
+	}
 
 	//do dump
-	DumpGraphics(data, sub, dumpOBJ, bgLayer);
+	if (!is3d) {
+		//dump 2D
+		DumpGraphics_2D(data, sub, dumpOBJ, bgLayer);
+	} else {
+		//dump 3D texture
+		if (!DumpGraphics_3D(data)) {
+			DumpGraphicsDialogHandleError(data, L"Error extracting texture data.");
+		}
+	}
 }
 
 static void DumpGraphicsDialogOnCloseAll(HWND hWnd, HWND hWndCtl, int cmd, void *param) {
