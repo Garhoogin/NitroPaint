@@ -85,62 +85,6 @@ static int levenshtein(const char *str1, int l1, const char *str2, int l2, int d
 	}
 }
 
-static int calculateHighestPaletteIndex(TEXELS *texture) {
-	int format = FORMAT(texture->texImageParam);
-	if (format == CT_DIRECT) return -1;
-
-	int nHighest = 0;
-	int texelSize = TxGetTexelSize(texture);
-	switch (format) {
-		case CT_4COLOR:
-			for (int i = 0; i < texelSize; i++) {
-				BYTE b = texture->texel[i];
-				for (int j = 0; j < 4; j++) {
-					int n = (b >> (j * 2)) & 3;
-					if (n > nHighest) nHighest = n;
-				}
-			}
-			break;
-		case CT_16COLOR:
-			for (int i = 0; i < texelSize; i++) {
-				BYTE b = texture->texel[i];
-				for (int j = 0; j < 2; j++) {
-					int n = (b >> (j * 4)) & 0xF;
-					if (n > nHighest) nHighest = n;
-				}
-			}
-			break;
-		case CT_256COLOR:
-		case CT_A3I5:
-		case CT_A5I3:
-		{
-			int idxMask = 0xFF;
-			if (format == CT_A3I5) idxMask = 0x1F;
-			else if (format == CT_A5I3) idxMask = 0x7;
-			for (int i = 0; i < texelSize; i++) {
-				BYTE b = texture->texel[i] & idxMask;
-				if (b > nHighest) nHighest = b;
-			}
-			break;
-		}
-		case CT_4x4:
-		{
-			//find highest pidx
-			int idxSize = texelSize / 4;
-			for (int i = 0; i < idxSize; i++) {
-				unsigned short pidx = texture->cmp[i];
-				int mode = (pidx >> 14) & 0x3;
-				int nColors = (mode == 0 || mode == 2) ? 4 : 2;
-				int palOffset = (pidx & 0x3FFF) << 1;
-				int idx = palOffset + nColors - 1;
-				if (idx > nHighest) nHighest = idx;
-			}
-			break;
-		}
-	}
-	return nHighest;
-}
-
 static int guessTexPlttByName(const char *textureName, char **paletteNames, int nPalettes, TEXELS *texture, PALETTE *palettes) {
 	int format = FORMAT(texture->texImageParam);
 	if (format == CT_DIRECT) return -1;
@@ -200,7 +144,7 @@ static int guessTexPlttByName(const char *textureName, char **paletteNames, int 
 		else if (nColors > 256 && (format == CT_A3I5 || format == CT_A5I3)) continue; //OPTPiX quirk
 
 		//test for not enough colors
-		int nHighest = calculateHighestPaletteIndex(texture);
+		int nHighest = TxComputeTexImageUsedPlttSize(texture);
 		if (nHighest >= nColors) continue;
 
 		//if it's a 4x4 texture, allow some wiggle room.

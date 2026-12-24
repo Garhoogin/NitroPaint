@@ -81,10 +81,10 @@ unsigned int TxGetTotalTexImageSizeFull(TEXELS *texels) {
 	return TxGetTexelSizeFull(texels) + TxGetPlttIdxSizeFull(texels);
 }
 
-
 unsigned int TxGetTexPlttVramSize(PALETTE *palette) {
 	return palette->nColors * sizeof(COLOR);
 }
+
 
 const char *TxNameFromTexFormat(int fmt) {
 	static const char *fmts[] = { "", "a3i5", "palette4", "palette16", "palette256", "tex4x4", "a5i3", "direct" };
@@ -255,6 +255,55 @@ void TxRenderRect(COLOR32 *px, unsigned int srcX, unsigned int srcY, unsigned in
 
 void TxRender(COLOR32 *px, TEXELS *texels, PALETTE *palette) {
 	TxRenderRect(px, 0, 0, TEXW(texels->texImageParam), texels->height, texels, palette);
+}
+
+
+unsigned int TxComputeTexImageUsedPlttSize(TEXELS *texture) {
+	int format = FORMAT(texture->texImageParam);
+
+	unsigned int plttSize = 0;
+	unsigned int texelSize = TxGetTexelSize(texture);
+
+	switch (format) {
+		case GX_TEXFMT_PLTT4:
+		case GX_TEXFMT_PLTT16:
+		case GX_TEXFMT_PLTT256:
+		case GX_TEXFMT_A3I5:
+		case GX_TEXFMT_A5I3:
+		{
+			unsigned int pxPerByte = 1, bpp = 8, idxMask = 0xFF;
+			switch (format) {
+				case GX_TEXFMT_A3I5    : idxMask = 0x1F; bpp = 8; break;
+				case GX_TEXFMT_A5I3    : idxMask = 0x07; bpp = 8; break;
+				case GX_TEXFMT_PLTT256 : idxMask = 0xFF; bpp = 8; break;
+				case GX_TEXFMT_PLTT16  : idxMask = 0x0F; bpp = 4; break;
+				case GX_TEXFMT_PLTT4   : idxMask = 0x03; bpp = 2; break;
+			}
+			pxPerByte = 8 / bpp;
+
+			for (unsigned int i = 0; i < texelSize; i++) {
+				unsigned char b = (texture->texel[i / pxPerByte] >> ((i % pxPerByte) * bpp)) & idxMask;
+				if (b >= plttSize) plttSize = b + 1;
+			}
+			break;
+		}
+		case GX_TEXFMT_TEX4x4:
+		{
+			//find highest pidx
+			unsigned int idxSize = texelSize / 4;
+			for (unsigned int i = 0; i < idxSize; i++) {
+				uint16_t pidx = texture->cmp[i];
+				unsigned int nColors  = (pidx & GX_TEX4x4_PIDX_PTY_INTERPOLATE) ? 2 : 4;
+				unsigned int plttOffs = GX_TEX4x4_PIDX_ADDR(pidx);
+				unsigned int end = plttOffs + nColors;
+				if (end > plttSize) plttSize = end;
+			}
+			break;
+		}
+		case GX_TEXFMT_DIRECT:
+			return 0;
+	}
+	return plttSize;
 }
 
 

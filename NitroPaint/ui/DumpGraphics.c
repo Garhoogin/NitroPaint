@@ -797,6 +797,40 @@ static int U32Comparator(const void *p1, const void *p2) {
 	return 0;
 }
 
+static unsigned int GetMaxColorsUsedTexImage(uint32_t texImageParam, const unsigned char *texImageVram) {
+	int fmt = FORMAT(texImageParam);
+	if (fmt == GX_TEXFMT_DIRECT || fmt == 0) return 0;
+
+	//addr of texture image in VRAM
+	uint32_t texImageAddr = (texImageParam & GX_TEXIMAGE_PARAM_ADDR_MASK) << 3;
+	uint32_t plttIdxAddr = 0;
+	if (texImageAddr < 0x40000) {
+		//slot 0,1
+		plttIdxAddr = 0x20000 + (texImageAddr & 0x1FFFF) / 2;
+	} else {
+		//slot 1,2
+		plttIdxAddr = 0x20000 + 0x10000 + (texImageAddr & 0x1FFFF) / 2;
+	}
+
+	//construct temp data
+	TEXELS t = { 0 };
+	t.texImageParam = texImageParam;
+	t.height = TEXH(texImageParam);
+	t.texel = (unsigned char *) (texImageVram + texImageAddr);
+	t.cmp   = (uint16_t      *) (texImageVram + plttIdxAddr);
+
+	//walk texture data
+	unsigned int refPlttSize = TxComputeTexImageUsedPlttSize(&t);
+	
+	//round up to multiple of 4 for pltt4, or 8 otherwise
+	if (fmt == GX_TEXFMT_PLTT4) {
+		refPlttSize = (refPlttSize + 3) & ~3;
+	} else {
+		refPlttSize = (refPlttSize + 7) & ~7;
+	}
+	return refPlttSize;
+}
+
 static int DumpGraphics_3D(DumpGraphicsDialogData *data) {
 	//list for textures
 	StList listPair, listTexImage, listTexPltt;
@@ -887,8 +921,13 @@ static int DumpGraphics_3D(DumpGraphicsDialogData *data) {
 		//adjust TEXPLTT_BASE: shift left by 1 if not palette4.
 		if (texfmt != GX_TEXFMT_PLTT4) texPlttBase <<= 1;
 
-		//if direct format, set TEXPLTT_BASE to 0
-		if (texfmt == GX_TEXFMT_DIRECT) texPlttBase = 0;
+		if (texfmt == GX_TEXFMT_DIRECT) {
+			//if direct format, set TEXPLTT_BASE to 0
+			texPlttBase = 0;
+		} else {
+			//else, we store the max colors in the upper16
+			texPlttBase |= GetMaxColorsUsedTexImage(texImageParam, vram->texImage) << 16;
+		}
 
 		unsigned int idxTex = StListIndexOf(&listTexImage, &texImageParam);
 		unsigned int idxPlt = StListIndexOf(&listTexPltt, &texPlttBase);
@@ -972,9 +1011,8 @@ static int DumpGraphics_3D(DumpGraphicsDialogData *data) {
 			sprintf(namebuf, "%08X:%05X", texImageParam, (texPlttBase << 3) & 0xFFFFF);
 		}
 
-		uint32_t addr = texPlttBase << 3;
-
-		unsigned int nColors = 0x8000; // TODO
+		uint32_t addr = (texPlttBase << 3) & 0xFFFFF;
+		unsigned int nColors = texPlttBase >> 16; // max size explored prior
 		
 		pltt->nColors = nColors;
 		pltt->pal = (COLOR *) calloc(nColors, sizeof(COLOR));

@@ -118,6 +118,8 @@ void TxRenderRect(COLOR32 *px, unsigned int srcX, unsigned int srcY, unsigned in
 
 void TxRender(COLOR32 *px, TEXELS *texels, PALETTE *palette);
 
+unsigned int TxComputeTexImageUsedPlttSize(TEXELS *texture);
+
 unsigned int TxCalcTexelSize(uint32_t texImageParam, unsigned int width, unsigned int height);
 
 unsigned int TxCalcPlttIdxSize(uint32_t texImageParam, unsigned int width, unsigned int height);
