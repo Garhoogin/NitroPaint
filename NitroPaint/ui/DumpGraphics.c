@@ -79,6 +79,7 @@ typedef enum GxVramBank_ {
 #define ADDR_OAM            0x07000000
 #define ADDR_OAM_SUB        0x07000400
 
+#define TEX_IMAGE_SLOT_SIZE    0x20000
 #define TEX_PLTT_SLOT_SIZE      0x4000
 #define EXT_PLTT_SLOT_SIZE      0x2000
 #define OAM_SIZE                 0x400
@@ -142,6 +143,30 @@ typedef struct GxVramCnt_ {
 } GxVramCnt;
 
 
+static int GxdReadVramBankAsLCDC(void *dest, GxVramBank bank, unsigned int slot, unsigned int slotSize, unsigned int size) {
+	static const uint32_t vramAddrsLCDC[] = {
+		GX_VRAM_A_ADDR, GX_VRAM_B_ADDR, GX_VRAM_C_ADDR,
+		GX_VRAM_D_ADDR, GX_VRAM_E_ADDR, GX_VRAM_F_ADDR,
+		GX_VRAM_G_ADDR, GX_VRAM_H_ADDR, GX_VRAM_I_ADDR
+	};
+
+	unsigned char *destSlot = dest;
+	destSlot += slot * slotSize;
+
+	//read to temp buffer
+	unsigned char *buf = calloc(size, 1);
+	int status = IsdifReadMem(dest, vramAddrsLCDC[bank], size);
+
+	if (status) {
+		//ORR to destination
+		for (unsigned int i = 0; i < size; i++) {
+			destSlot[i] |= buf[i];
+		}
+	}
+
+	free(buf);
+	return status;
+}
 
 static int GxdReadVRAM(GxVram *pVram, GxVramDumpFlag flag) {
 	//default state is to read zeros when no banks are mapped.
@@ -188,93 +213,121 @@ static int GxdReadVRAM(GxVram *pVram, GxVramDumpFlag flag) {
 
 	//bank A
 	switch (vramCnt.VRAM_A_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
+
 		case 0x83:  // A -> tex image
 			if (!(flag & GX_VRAM_DUMP_3D)) break;
-			if (!IsdifReadMem(pVram->texImage + aSlot * GX_VRAM_A_SIZE, GX_VRAM_A_ADDR, GX_VRAM_A_SIZE)) return 0;
+
+			if (!GxdReadVramBankAsLCDC(pVram->texImage, GX_VRAM_A, aSlot, TEX_IMAGE_SLOT_SIZE, GX_VRAM_A_SIZE)) return 0;
 			break;
 	}
 
 	//bank B
 	switch (vramCnt.VRAM_B_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
+
 		case 0x83:  // B -> tex image
 			if (!(flag & GX_VRAM_DUMP_3D)) break;
-			if (!IsdifReadMem(pVram->texImage + bSlot * GX_VRAM_B_SIZE, GX_VRAM_B_ADDR, GX_VRAM_B_SIZE)) return 0;
+
+			if (!GxdReadVramBankAsLCDC(pVram->texImage, GX_VRAM_B, bSlot, TEX_IMAGE_SLOT_SIZE, GX_VRAM_B_SIZE)) return 0;
 			break;
 	}
 
 	//bank C
 	switch (vramCnt.VRAM_C_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
+
 		case 0x83:  // C -> tex image
 			if (!(flag & GX_VRAM_DUMP_3D)) break;
-			if (!IsdifReadMem(pVram->texImage + cSlot * GX_VRAM_C_SIZE, GX_VRAM_C_ADDR, GX_VRAM_C_SIZE)) return 0;
+
+			if (!GxdReadVramBankAsLCDC(pVram->texImage, GX_VRAM_C, cSlot, TEX_IMAGE_SLOT_SIZE, GX_VRAM_C_SIZE)) return 0;
 			break;
 	}
 
 	//bank D
 	switch (vramCnt.VRAM_D_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
+
 		case 0x83:  // D -> tex image
 			if (!(flag & GX_VRAM_DUMP_3D)) break;
-			if (!IsdifReadMem(pVram->texImage + dSlot * GX_VRAM_D_SIZE, GX_VRAM_D_ADDR, GX_VRAM_D_SIZE)) return 0;
+
+			if (!GxdReadVramBankAsLCDC(pVram->texImage, GX_VRAM_D, dSlot, TEX_IMAGE_SLOT_SIZE, GX_VRAM_D_SIZE)) return 0;
 			break;
 	}
 
 	//bank E
 	switch (vramCnt.VRAM_E_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
+
 		case 0x83:  // E -> tex pltt (all 64KB to all 4 slots)
 			if (!(flag & GX_VRAM_DUMP_3D)) break;
-			if (!IsdifReadMem(pVram->texPltt, GX_VRAM_E_ADDR, GX_VRAM_E_SIZE)) return 0;
+
+			if (!GxdReadVramBankAsLCDC(pVram->texPltt, GX_VRAM_E, 0, 0, GX_VRAM_E_SIZE)) return 0;
 			break;
+
 		case 0x84:  // E -> main BG ext pltt (low 32KB to all 4 slots)
 			if (!(flag & GX_VRAM_DUMP_2D)) break;
-			if (!IsdifReadMem(pVram->mainBG, GX_VRAM_E_ADDR, GX_VRAM_E_SIZE / 2)) return 0;
+
+			if (!GxdReadVramBankAsLCDC(pVram->mainBG, GX_VRAM_E, 0, 0, GX_VRAM_E_SIZE / 2)) return 0;
 			break;
 	}
 
 	//bank F
 	switch (vramCnt.VRAM_F_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
+
 		case 0x83:  // G -> tex pltt
 			if (!(flag & GX_VRAM_DUMP_3D)) break;
-			if (!IsdifReadMem(pVram->texPltt + texPlttSlots[fSlot] * TEX_PLTT_SLOT_SIZE, GX_VRAM_F_ADDR, GX_VRAM_F_SIZE)) return 0;
+
+			if (!GxdReadVramBankAsLCDC(pVram->texPltt, GX_VRAM_F, texPlttSlots[fSlot], TEX_PLTT_SLOT_SIZE, GX_VRAM_F_SIZE)) return 0;
 			break;
+
 		case 0x84:  // F -> main BG ext pltt
 			if (!(flag & GX_VRAM_DUMP_2D)) break;
-			if (!IsdifReadMem(&pVram->mainBG[(fSlot & 1) * EXT_PLTT_SLOT_SIZE], GX_VRAM_F_ADDR, GX_VRAM_F_SIZE)) return 0;
+
+			if (!GxdReadVramBankAsLCDC(pVram->mainBG, GX_VRAM_F, fSlot & 1, EXT_PLTT_SLOT_SIZE * 2, GX_VRAM_F_SIZE)) return 0;
 			break;
+
 		case 0x85:  // F -> main OBJ ext pltt
 			if (!(flag & GX_VRAM_DUMP_2D)) break;
-			if (!IsdifReadMem(&pVram->mainOBJ[(fSlot & 1) * EXT_PLTT_SLOT_SIZE], GX_VRAM_F_ADDR, GX_VRAM_F_SIZE)) return 0;
+
+			if (!GxdReadVramBankAsLCDC(pVram->mainOBJ, GX_VRAM_F, fSlot & 1, EXT_PLTT_SLOT_SIZE, 0x2000)) return 0;
 			break;
 	}
 
 	//bank G
 	switch (vramCnt.VRAM_G_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
+
 		case 0x83:  // G -> tex pltt
 			if (!(flag & GX_VRAM_DUMP_3D)) break;
-			if (!IsdifReadMem(pVram->texPltt + texPlttSlots[gSlot] * TEX_PLTT_SLOT_SIZE, GX_VRAM_G_ADDR, GX_VRAM_G_SIZE)) return 0;
+
+			if (!GxdReadVramBankAsLCDC(pVram->texPltt, GX_VRAM_G, texPlttSlots[gSlot], TEX_PLTT_SLOT_SIZE, GX_VRAM_G_SIZE)) return 0;
 			break;
+
 		case 0x84:  // G -> main BG ext pltt
 			if (!(flag & GX_VRAM_DUMP_2D)) break;
-			if (!IsdifReadMem(&pVram->mainBG[(gSlot & 1) * EXT_PLTT_SLOT_SIZE], GX_VRAM_G_ADDR, GX_VRAM_G_SIZE)) return 0;
+
+			if (!GxdReadVramBankAsLCDC(pVram->mainBG, GX_VRAM_G, gSlot & 1, EXT_PLTT_SLOT_SIZE * 2, GX_VRAM_G_SIZE)) return 0;
 			break;
+
 		case 0x85:  // G -> main OBJ ext pltt
 			if (!(flag & GX_VRAM_DUMP_2D)) break;
-			if (!IsdifReadMem(&pVram->mainOBJ[(gSlot & 1) * EXT_PLTT_SLOT_SIZE], GX_VRAM_G_ADDR, GX_VRAM_G_SIZE)) return 0;
+
+			if (!GxdReadVramBankAsLCDC(pVram->mainOBJ, GX_VRAM_G, gSlot & 1, EXT_PLTT_SLOT_SIZE, 0x2000)) return 0;
 			break;
 	}
 
 	//bank H
 	switch (vramCnt.VRAM_H_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
+
 		case 0x82:  // H -> sub BG ext pltt
 			if (!(flag & GX_VRAM_DUMP_2D)) break;
-			if (!IsdifReadMem(pVram->subBG, GX_VRAM_H_ADDR, GX_VRAM_H_SIZE)) return 0;
+
+			if (!GxdReadVramBankAsLCDC(pVram->subBG, GX_VRAM_H, 0, 0, GX_VRAM_H_SIZE)) return 0;
 			break;
 	}
 
 	//bank I
 	switch (vramCnt.VRAM_I_CNT & (VRAM_CNT_ENABLE_MASK | VRAM_CNT_MST_MASK)) {
+
 		case 0x83:  // I -> sub OBJ ext pltt
 			if (!(flag & GX_VRAM_DUMP_2D)) break;
-			if (!IsdifReadMem(pVram->subOBJ, GX_VRAM_I_ADDR, GX_VRAM_I_SIZE)) return 0;
+
+			if (!GxdReadVramBankAsLCDC(pVram->subOBJ, GX_VRAM_I, 0, 0, GX_VRAM_I_SIZE)) return 0;
 			break;
 	}
 
